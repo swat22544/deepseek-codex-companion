@@ -25,7 +25,7 @@
 <a href="docs/deepseek-capability-evaluation-2026-10-13.md">能力评估</a>
 </p>
 
-<img src="https://img.mengyilong.vip/iacd8e.png" alt="Codex 主控角色与 DeepSeek 与 GLM 助手协作开发的原创插画" width="900" />
+<img src="https://img.mengyilong.vip/4fvt76.png" alt="Codex 主控角色与 DeepSeek 与 GLM 助手协作开发的原创插画" width="900" />
 <br />
 <sub> · <a href="https://github.com/swat22544">swat22544</a></sub>
 
