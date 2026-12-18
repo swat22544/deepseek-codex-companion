@@ -1,0 +1,21 @@
+{
+  "modelProvider": "",
+  "agentMode": "",
+  "toolPermission": "strict",
+  "allowNonWorkspaceAccess": false,
+  "disableSlashCommands": true,
+  "showThinking": false,
+  "historySize": 0,
+  "permissions": {
+    "deny": [
+      "command(*)",
+      "read_file(*)",
+      "write_file(*)",
+      "mcp(*)",
+      "read_url(*)",
+      "execute_url(*)"
+    ],
+    "allow": [],
+    "ask": []
+  }
+}

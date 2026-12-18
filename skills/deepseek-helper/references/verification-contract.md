@@ -11,14 +11,14 @@ node scripts/verify-result.mjs result.json --contract expected.json
 
 ## 独立的判定层
 
-- `protocol.ok`：记录中的 `ok`、守卫激活、模型核验、实际请求次数、固定模型、退出码、完成原因、清理状态、会话与最终回复、工具调用配对都通过。Harness 固定 `deepseek-official / deepseek-flash / max`；ZCode 固定 `zai-standard-api / GLM-5.3-Flash / high`，还要求 `runtimeEvidenceVerified: true`。旧记录没有 `backend` 时按 Harness 检查，显式不支持的后端应拒绝。记录本身未经此工具真实性鉴定；它不能替代运行时守卫。
+- protocol.ok 检查受控执行、会话、模型、权限、工具与完成结果。本地还要求单次响应的端点、通道、模型名、请求档位、结束标记和运行证据一致。新 Qwen 结果要求请求档位为 xhigh。generation.maxTokens 与 localEvidence.maxTokens 均为 262144，finish 必须为 stop，已回报的输入和生成计数应与 usage 一致。提醒点不影响成功判定。截断只保留已知诊断信息，不能作为可采纳结果。Harness 要求 requestedEffort=xhigh 且 reasoningEffort=high。历史 ZCode 仍可离线核验。旧的不同档位可以回看，不满足当前验收要求。
 - `tools.ok`：没有记录到 `status: "error"` 的工具结果。工具失败单独列出，即使委派协议正常完成，也使 `mechanicalOk` 为 `false`。主代理检查失败对交付的影响，不能静默忽略。
 - `contract.status`：`not_requested`、`passed`、`failed` 或 `invalid`。没有指定契约时，不检查回复格式与内容。
 - `mechanicalOk`：上述机械检查通过；它始终伴随 `independentReviewRequired: true`、`semanticAcceptance: false` 和 `trust: "unverified_candidate"`。
 
 CLI 退出码：`0` 为机械检查通过；`1` 为结果不符合检查；`2` 为命令参数、输入文件或契约无效。stdout 是 JSON 报告；输入文件错误写入 stderr。结果文本不会出现在报告中。
 
-`result.exitCode` 是结果文件记录的后端进程退出码，**不是本工具独立观察的委派命令退出码**。主代理还要单独记录实际运行命令的退出状态，确认结果文件来自本次调用，并关联请求中的后端、结果、会话和候选文件。两路分别运行机械检查，不能以一条通过代替另一条。对旧文件运行本工具不能证明会话新鲜度，也不能证明记录未被修改；本工具自己的退出码只表示校验过程的结论。
+`result.exitCode` 对 Harness 是后端进程退出码，对本地 Qwen 是请求运行器的完成状态码，**不是本工具独立观察的委派命令退出码**。主代理还要单独记录实际运行命令的退出状态，确认结果文件来自本次调用，并关联请求中的后端、结果、会话和候选文件。对批次的每份结果分别运行机械检查，一份通过不代表整批通过。对旧文件运行本工具不能证明会话新鲜度，也不能证明记录未被修改；本工具自己的退出码只表示校验过程的结论。
 
 ## 小型契约格式
 

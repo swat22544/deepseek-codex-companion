@@ -8,7 +8,7 @@ process.stdin.resume();
 emit({type:'session',sessionId:'fixture-session'});
 emit({type:'status',phase:'turn_start',turn:1});
 control({event:'active',version:2,mode:policy.mode,allowedTools:[]});
-control({event:'model',provider:'deepseek-official',model:scenario==='wrong-model'?'unexpected':'deepseek-flash',reasoningEffort:'max'});
+control({event:'model',provider:'deepseek-official',model:scenario==='wrong-model'?'unexpected':'deepseek-flash',reasoningEffort:'high'});
 control({event:'progress_stream',type:'start',sessionId:'fixture-session',attemptId:'fixture-session:1',revision:1,turn:1,step:1});
 if(scenario==='success') {
   emit({type:'status',phase:'turn_end',turn:1,reason:{kind:'completed'}});

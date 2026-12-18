@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gemini 4 Neon 独立审核"
+  short_description: "通过 Antigravity 官方 CLI 使用 Neon Extra 独立审核并复核修复结果"
+  default_prompt: "请用 $gemini-reviewer 独立审核这次改动，核实问题后复审。"

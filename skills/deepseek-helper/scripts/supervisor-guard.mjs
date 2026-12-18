@@ -46,16 +46,26 @@ export function apply(ctx) {
   });
   ctx.on('system-prompt/assemble', async (_assembly,_context,next) => {
     const assembled = await next();
+    // 0.2.2 attaches tools *after* this hook. Older Harness versions exposed
+    // them here. Scoped restrictions and the request check apply in both cases.
+    if (assembled.tools === undefined) return assembled;
     return {...assembled, tools:assembled.tools.filter(tool=>runtime.allowed.includes(tool.name))};
   });
   ctx.on('llm/stream', (options,next) => {
-    if ((options.tools??[]).some(tool=>!runtime.allowed.includes(tool.name))) {
+    // The adapter may reconstruct provider declarations from the session's
+    // tool history. Check both the active schemas and all prior additions.
+    const tools = options.tools ?? [], history = options.toolHistory;
+    const permitted = list => Array.isArray(list) && list.every(tool => definitions.has(tool?.name));
+    if (!permitted(tools) || tools.length !== definitions.size ||
+        new Set(tools.map(tool=>tool.name)).size !== definitions.size ||
+        (history !== undefined && (!permitted(history?.tools) || !Array.isArray(history.updates) ||
+          !history.updates.every(update=>permitted(update?.additions))))) {
       emit('violation',{reason:'unexpected_tool_schema'});
       throw new Error('Unexpected tool schema in delegated request.');
     }
     if (Object.keys(MODEL).some(key=>options[key] !== MODEL[key])) {
       emit('violation',{reason:'model_selection_mismatch'});
-      throw new Error('Expected DeepSeek-V4.1-Flash-1017 / Max; no automatic fallback is allowed.');
+      throw new Error('Expected deepseek-official / deepseek-flash / high (XHigh policy). Automatic fallback is disabled.');
     }
     emit('model',MODEL);
     return next();

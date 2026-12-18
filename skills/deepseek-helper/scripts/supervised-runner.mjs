@@ -48,9 +48,11 @@ async function ensureProfile(dshHome) {
 
 export async function delegate(raw, {signal} = {}) {
   signal?.throwIfAborted();
-  const monitor=await createMonitor(raw);
+  const request=validateRequest(raw);
+  if(request.backend!=='harness')throw new Error('Harness runner requires backend harness.');
+  const monitor=await createMonitor(request);
   try {
-    const result=await runDelegate(raw,monitor,signal);
+    const result=await runDelegate(request,monitor,signal);
     return {...result,monitor:await monitor.finish(result)};
   } catch(error) {
     await monitor.finish({ok:false,error:error.message});
@@ -58,9 +60,7 @@ export async function delegate(raw, {signal} = {}) {
   }
 }
 
-async function runDelegate(raw,monitor,signal) {
-  const request=validateRequest(raw);
-  if(request.backend!=='harness')throw new Error('Harness runner requires backend harness.');
+async function runDelegate(request,monitor,signal) {
   const {installation,executable,entrypoint,dshHome}=resolveRuntimePaths();
   if(!existsSync(executable))throw new Error(`DeepSeek Harness is missing at ${installation}`);
   const files=await snapshotFiles(request.files),timeoutPolicy=resolveTimeoutPolicy(request,files),profile=await ensureProfile(dshHome);
@@ -105,7 +105,7 @@ async function runDelegate(raw,monitor,signal) {
       const complete=!!sessionId&&typeof final?.text==='string'&&!!final.text.trim()&&Number.isInteger(turn)&&ended&&stopReason?.kind==='completed'&&[...calls.keys()].every(id=>toolResults.some(r=>r.callId===id));
       const verified=modelRequests>0;
       const ok=exitCode===0&&!failure&&!cleanupIncomplete&&complete&&policyActive&&verified;
-      done({ok,trust:'unverified_candidate',verificationRequired:true,taskType:request.taskType,mode:request.mode,elapsedMs:Date.now()-start,timing:timing(),timeout,exitCode,policyActive,modelSelectionVerified:verified,modelSelection,modelRequests,sessionId,stopReason,final,toolCalls:[...calls.values()],toolResults,toolAudit:audits,cleanup:{requested:terminationRequested,treeKillConfirmed:killConfirmed,incomplete:cleanupIncomplete},error:failure??(!policyActive?'Supervisor guard did not confirm activation.':!verified?'Flash / Max was not verified.':!complete?'Harness did not complete a single delegated turn.':exitCode!==0?'Harness failed; check application login/configuration.':null)});
+      done({ok,trust:'unverified_candidate',verificationRequired:true,taskType:request.taskType,mode:request.mode,elapsedMs:Date.now()-start,timing:timing(),timeout,exitCode,policyActive,modelSelectionVerified:verified,modelSelection,modelRequests,sessionId,stopReason,final,toolCalls:[...calls.values()],toolResults,toolAudit:audits,cleanup:{requested:terminationRequested,treeKillConfirmed:killConfirmed,incomplete:cleanupIncomplete},error:failure??(!policyActive?'Supervisor guard did not confirm activation.':!verified?'Flash / High (XHigh policy) was not verified.':!complete?'Harness did not complete a single delegated turn.':exitCode!==0?'Harness failed; check application login/configuration.':null)});
     }
     function terminate() {
       if(terminationRequested)return;terminationRequested=true;
@@ -177,7 +177,7 @@ async function runDelegate(raw,monitor,signal) {
       }
       if(data.event==='model'){
         if(!policyActive||Object.keys(MODEL).some(k=>data[k]!==MODEL[k])){fail('Unexpected model selection.');return;}
-        modelRequests++;modelSelection=MODEL;clock.markProgress('model_start');
+        modelRequests++;modelSelection={...MODEL,requestedEffort:request.reasoningEffort};clock.markProgress('model_start');
       }
       if(data.event==='progress_stream'&&policyActive&&modelRequests>0)progress.accept(data);
       if(data.event==='violation'){fail('Supervisor policy violation.');return;}

@@ -10,7 +10,7 @@ import { verifyResult, validateContract } from '../scripts/verify-result.mjs';
 
 const valid = (text = '["TASK-2","TASK-32"]') => ({
   ok: true, trust: 'unverified_candidate', verificationRequired: true,
-  policyActive: true, modelSelectionVerified: true, modelSelection: { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'max' },
+  policyActive: true, modelSelectionVerified: true, modelSelection: { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'high', requestedEffort: 'xhigh' },
   modelRequests: 1, exitCode: 0, sessionId: 'test-session', stopReason: { kind: 'completed' },
   cleanup: { requested: false, treeKillConfirmed: false, incomplete: false }, error: null,
   final: { type: 'final', text }, toolCalls: [], toolResults: [],

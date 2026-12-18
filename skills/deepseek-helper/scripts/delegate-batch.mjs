@@ -1,24 +1,33 @@
+import {qwenRoute} from './qwen-route.mjs';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {isAbsolute, join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {delegate} from './delegate.mjs';
-import {snapshotFiles, validateRequest} from './helper-policy.mjs';
+import {snapshotFiles, validateRequest,isLocal} from './helper-policy.mjs';
+import {messagesFor} from './qwen-material.mjs';
+export function parallelEvidence(a,b){
+  if(!a||!b||!Array.isArray(a.windowMs)||!Array.isArray(b.windowMs))return {status:'not_measured'};
+  const start=Math.max(a.first,b.first),end=Math.min(a.last,b.last);
+  const samples=[a,b].map(e=>e.windowMs.filter(t=>t>=start&&t<=end).length);
+  const status=end>start&&samples.every(n=>n>=2)?'observed':end<start?'no_overlap_observed':'insufficient_samples';
+  return {status,overlapMs:Math.max(0,end-start),samples};
+}
 import {verifyResult} from './verify-result.mjs';
 
-// A batch is exactly two supervisor-approved, independent packages, one per
+// A batch contains two or three supervisor-approved independent packages, one per
 // backend. It is not an autonomous planner, retry queue, or failover mechanism.
 export function validateBatch(value) {
-  if (!value || value.version !== 1 || value.independent !== true || !Array.isArray(value.tasks) || value.tasks.length !== 2) {
-    throw new Error('Batch requires version: 1, independent: true, and exactly two tasks.');
+  if (!value || value.version !== 1 || value.independent !== true || !Array.isArray(value.tasks) || ![2,3].includes(value.tasks.length)) {
+    throw new Error('Batch requires version: 1, independent: true, and two or three tasks.');
   }
   const ids = new Set(), backends = new Set();
   const tasks = value.tasks.map(task => {
     if (!task || typeof task.id !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/.test(task.id) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9]|batch-plan|batch-result)$/i.test(task.id) || ids.has(task.id)) {
       throw new Error('Task ids must be unique, safe lowercase names (1–48 characters).');
     }
-    // Legacy single requests may omit backend. New batches never infer it.
-    if (!['harness', 'zcode'].includes(task.request?.backend) || backends.has(task.request.backend)) {
-      throw new Error('Batch requires one explicit harness request and one explicit zcode request.');
+    // Never infer a cloud destination from an omitted backend.
+    if (!['harness','qwen-a','qwen-b'].includes(task.request?.backend) || backends.has(task.request.backend)) {
+      throw new Error('Use distinct explicit lanes: harness, qwen-a, qwen-b.');
     }
     ids.add(task.id); backends.add(task.request.backend);
     return {id: task.id, request: validateRequest(structuredClone(task.request))};
@@ -37,17 +46,19 @@ export async function runBatch(value, {outputDir, signal, invoke = delegate} = {
   const batch = validateBatch(value);
   if (typeof outputDir !== 'string' || !isAbsolute(outputDir)) throw new Error('outputDir must be an absolute, new directory.');
   signal?.throwIfAborted();
+  if(batch.tasks.some(({request})=>isLocal(request.backend)))qwenRoute();
   // Fail the entire plan before spending model quota on a bad file selection.
   // Runners still establish their own immutable snapshots and verify policies.
-  for (const task of batch.tasks) {await snapshotFiles(task.request.files); signal?.throwIfAborted();}
+  for (const {request} of batch.tasks) {const files=await snapshotFiles(request.files);if(isLocal(request.backend))messagesFor(request,files);signal?.throwIfAborted();}
   await mkdir(outputDir); // Exclusive: never overwrite a prior batch's evidence.
   const startedAt = new Date().toISOString();
   await save(join(outputDir, 'batch-plan.json'), {
     version: 1, startedAt, independent: true,
     tasks: batch.tasks.map(({id, request}) => ({id, backend: request.backend, mode: request.mode}))
   });
-  // Start both async operations before awaiting either one. Each runner retains
+  // Launch all independent operations before awaiting their results. Each runner retains
   // its own total/idle budgets, monitor, process ownership, and cleanup.
+  const observations=new Map();
   const tasks = await Promise.all(batch.tasks.map(async ({id, request}) => {
     const start = new Date().toISOString(), resultPath = join(outputDir, id + '.json');
     let result;
@@ -57,7 +68,11 @@ export async function runBatch(value, {outputDir, signal, invoke = delegate} = {
     }
     catch (error) {result = failed(request.backend, error);}
     const verification = verifyResult(result);
-    const mechanicalOk = result?.backend === request.backend && verification.mechanicalOk;
+    const mechanicalOk = result?.backend === request.backend && verification.mechanicalOk &&
+      result.mode===request.mode && (isLocal(request.backend)
+        ? result.modelSelection?.reasoningEffort===request.reasoningEffort
+        : result.modelSelection?.requestedEffort===request.reasoningEffort);
+    if(mechanicalOk&&isLocal(request.backend))observations.set(request.backend,result.localEvidence);
     let saved = true;
     try {await save(resultPath, result);}
     catch {saved = false;}
@@ -70,6 +85,7 @@ export async function runBatch(value, {outputDir, signal, invoke = delegate} = {
   const result = {
     version: 1, ok: tasks.every(task => task.status === 'completed'), startedAt,
     finishedAt: new Date().toISOString(), tasks,
+    localConcurrency:parallelEvidence(observations.get('qwen-a'),observations.get('qwen-b')),
     trust: 'unverified_candidate', verificationRequired: true, semanticAcceptance: false
   };
   await save(join(outputDir, 'batch-result.json'), result);
@@ -78,7 +94,7 @@ export async function runBatch(value, {outputDir, signal, invoke = delegate} = {
 
 export async function main(args = process.argv.slice(2)) {
   if (!args.length || args[0] === '--help') {
-    console.log('Usage: node delegate-batch.mjs BATCH.json NEW_OUTPUT_DIRECTORY\nTwo independent tasks, explicit harness + zcode. Results still require independent review.');
+    console.log('Usage: node delegate-batch.mjs BATCH.json NEW_OUTPUT_DIRECTORY\nTwo or three independent tasks: qwen-a, qwen-b, harness. Results require independent review.');
     return;
   }
   if (args.length !== 2) throw new Error('Expected a batch JSON file and a new output directory.');

@@ -28,12 +28,20 @@ test('runner distinguishes total and idle budgets without weakening fixed model 
   const env={...process.env,DEEPSEEK_HARNESS_HOME:installation,DSH_HOME:join(base,'dsh'),CODEX_HOME:join(base,'codex')};
   async function invoke(scenario,budgets){
     const request=join(base,scenario+'.request.json'),result=join(base,scenario+'.result.json');
-    await writeFile(request,JSON.stringify({taskType:'analyze',instruction:'Fixture test.',input:'',...budgets}));
+    await writeFile(request,JSON.stringify({backend:'harness',taskType:'analyze',instruction:'Fixture test.',input:'',...budgets}));
     const started=Date.now();let exitCode=0;
     try{await execute(process.execPath,[delegatePath,request,result],{env:{...env,HELPER_TEST_SCENARIO:scenario},cwd:base,windowsHide:true,timeout:15000,maxBuffer:1024*1024});}
     catch(error){exitCode=error.code;assert.notEqual(error.killed,true,'runner must terminate its own fake child');}
     return {result:JSON.parse(await readFile(result,'utf8')),exitCode,started};
   }
+  // Run the normal startup case before measuring 1 s of inactivity on a fresh Windows executable. No timing thresholds change.
+  await t.test('a large task can be assigned more than ten minutes with matching tool deadline',async()=>{
+    const {result,exitCode,started}=await invoke('success',{taskSize:'large'});
+    assert.equal(exitCode,0);assert.equal(result.ok,true);assert.equal(result.timeout,null);
+    assert.equal(result.timing.totalTimeoutMs,2700000);assert.equal(result.timing.idleTimeoutMs,600000);
+    const {deadline}=JSON.parse(result.final.text);
+    assert.ok(deadline>=started+2700000);assert.ok(deadline<started+2705000);
+  });
   await t.test('continuous real progress never extends total budget',async()=>{
     const {result,exitCode}=await invoke('total',{totalTimeoutMs:1600,idleTimeoutMs:1000});
     assert.equal(exitCode,1);assert.equal(result.timeout.kind,'total');assert.equal(result.timeout.limitMs,1600);
@@ -51,12 +59,5 @@ test('runner distinguishes total and idle budgets without weakening fixed model 
     assert.equal(exitCode,1);assert.equal(result.modelSelectionVerified,false);
     assert.match(result.error,/Unexpected model selection/);assert.equal(result.timeout,null);
     assert.equal(result.timing.lastProgressKind,null);assert.equal(result.cleanup.incomplete,false);
-  });
-  await t.test('a large task can be assigned more than ten minutes with matching tool deadline',async()=>{
-    const {result,exitCode,started}=await invoke('success',{taskSize:'large'});
-    assert.equal(exitCode,0);assert.equal(result.ok,true);assert.equal(result.timeout,null);
-    assert.equal(result.timing.totalTimeoutMs,2700000);assert.equal(result.timing.idleTimeoutMs,600000);
-    const {deadline}=JSON.parse(result.final.text);
-    assert.ok(deadline>=started+2700000);assert.ok(deadline<started+2705000);
   });
 });

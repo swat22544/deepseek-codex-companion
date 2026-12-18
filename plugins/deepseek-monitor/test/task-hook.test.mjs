@@ -2,18 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp, mkdir, readFile, writeFile, copyFile, rm, symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {isAbsolute, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {spawn} from 'node:child_process';
 import {runHook, MAX_INPUT_BYTES, MAX_SKILL_BYTES} from '../hooks/task-preflight.mjs';
-import {makeTaskHookCommands} from '../../../scripts/install.mjs';
 
 const hookPath = fileURLToPath(new URL('../hooks/task-preflight.mjs', import.meta.url));
 const inputLimit = 1_048_576;
 const skillLimit = 32_768;
 const outputLimit = 262_144;
 const skillHeader = '---\nname: deepseek-helper\ndescription: Controlled external collaboration\n---\n';
-const policyBody = '# 受控辅助代理\n\nHarness 与 ZCode 是两路外部辅助代理。独立工作包可同时派遣，通常各一路。\n每次任务先应用本技能，再自主判断是否值得委派；简单任务不强行调用。\nHarness 固定 DeepSeek-V4.1-Flash-1017 / Max；ZCode 固定 Z.ai API / GLM-5.3-Flash / High。主代理逐项核验候选，候选不会自动应用。\n';
+const policyBody = '# 受控辅助代理\n\nDeepSeek Harness 与本地 Qwen A、B 共三条辅助通道。独立工作包可同时派遣。\n每次任务先应用本技能，再自主判断是否值得委派。简单任务不强行调用。\nDeepSeek-V4.1-Flash-1214 的用户档位 xhigh 映射为 high。Qwen3.8-27B 的 qwen-a、qwen-b 全部请求 xhigh。主代理逐项核验候选，候选不会自动应用。\n';
 const fixtureSkill = skillHeader + policyBody;
 const supportedInputs = [
   {hook_event_name: 'UserPromptSubmit'},
@@ -113,11 +112,12 @@ for (const input of supportedInputs) {
     const f = await fixture(t);
     const result = await invoke({input, env: {CODEX_HOME: f.codexHome}, home: f.home});
     assertLoaded(result, event, fixtureSkill);
-    assert.ok(result.value.hookSpecificOutput.additionalContext.includes('Harness 与 ZCode'));
+    assert.ok(result.value.hookSpecificOutput.additionalContext.includes('DeepSeek Harness 与本地 Qwen A、B'));
     assert.ok(result.value.hookSpecificOutput.additionalContext.includes('独立工作包可同时派遣'));
     assert.ok(result.value.hookSpecificOutput.additionalContext.includes('简单任务不强行调用'));
-    assert.ok(result.value.hookSpecificOutput.additionalContext.includes('DeepSeek-V4.1-Flash-1017 / Max'));
-    assert.ok(result.value.hookSpecificOutput.additionalContext.includes('Z.ai API / GLM-5.3-Flash / High'));
+    assert.ok(result.value.hookSpecificOutput.additionalContext.includes('DeepSeek-V4.1-Flash-1214 的用户档位 xhigh 映射为 high'));
+    assert.ok(result.value.hookSpecificOutput.additionalContext.includes('qwen-a、qwen-b 全部请求 xhigh'));
+    assert.doesNotMatch(result.value.hookSpecificOutput.additionalContext, /ZCode|GLM|1017|\b(?:medium|max)\b/i);
     assert.ok(result.value.hookSpecificOutput.additionalContext.includes('未调用外部模型'));
   });
 }
@@ -129,7 +129,7 @@ test('UserPromptSubmit and every restoration source reread updated full Skill co
     assertLoaded(await invoke({input, env: {CODEX_HOME: f.codexHome}, home: f.home}), input.hook_event_name, previous);
   }
   for (const [index, input] of supportedInputs.entries()) {
-    const updated = fixtureSkill + `\n更新规则 ${index}：收到新的独立工作包时重新判断两路分工。\n`;
+    const updated = fixtureSkill + `\n更新规则 ${index}：收到新的独立工作包时重新判断三条辅助通道的分工。\n`;
     await writeFile(f.skillPath, updated);
     const result = await invoke({input, env: {CODEX_HOME: f.codexHome}, home: f.home});
     assertLoaded(result, input.hook_event_name, updated);
@@ -138,27 +138,69 @@ test('UserPromptSubmit and every restoration source reread updated full Skill co
   }
 });
 
-test('hook registration covers each user task and all three restoration sources without changing execution permissions', async () => {
+// The installer's runtime.json is absent in the portable template. Do not
+// decide which command to accept by looking at the command under test.
+async function readRegistration() {
   const registration = JSON.parse(await readFile(new URL('../hooks/hooks.json', import.meta.url), 'utf8'));
+  let installed = false;
+  try {
+    const runtime = JSON.parse(await readFile(new URL('../hooks/runtime.json', import.meta.url), 'utf8'));
+    assert.ok(isAbsolute(runtime.codexHome));
+    installed = true;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  return {registration, installed};
+}
+
+function checkedWindowsCommand(hook, installed) {
+  let node = 'node';
+  if (installed) {
+    const match = /^'([^'\r\n]+)' "\$\{PLUGIN_ROOT\}\/hooks\/task-preflight\.mjs"$/.exec(hook.command);
+    assert.ok(match, 'Installed command must launch only the registered hook');
+    assert.ok(isAbsolute(match[1]), 'Node path must be absolute');
+    assert.match(match[1], /[\\/]node(?:\.exe)?$/i);
+    node = "'" + match[1] + "'";
+  }
+  assert.equal(hook.command, node + ' "${PLUGIN_ROOT}/hooks/task-preflight.mjs"');
+  const script = [
+    "$ProgressPreference='SilentlyContinue'",
+    '[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false)',
+    '[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)',
+    '$OutputEncoding=[Console]::OutputEncoding',
+    "& " + node + " (Join-Path $env:PLUGIN_ROOT 'hooks/task-preflight.mjs')",
+    'exit $LASTEXITCODE'
+  ].join('; ');
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  assert.equal(hook.commandWindows, 'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ' + encoded);
+  return hook.commandWindows;
+}
+
+test('hook registration covers each user task and all three restoration sources without changing execution permissions', async () => {
+  const {registration, installed} = await readRegistration();
   assert.deepEqual(Object.keys(registration.hooks).sort(), ['SessionStart', 'UserPromptSubmit']);
-  assert.match(registration.description, /Harness and ZCode/);
+  assert.match(registration.description, /DeepSeek Harness and both local Qwen channels/);
+  assert.doesNotMatch(registration.description, /ZCode|GLM/i);
   assert.equal(registration.hooks.UserPromptSubmit.length, 1);
   assert.equal(registration.hooks.UserPromptSubmit[0].matcher, undefined);
   assert.equal(registration.hooks.SessionStart.length, 1);
   const matcher = new RegExp(registration.hooks.SessionStart[0].matcher);
   for (const source of ['resume', 'compact', 'fork']) assert.equal(matcher.test(source), true);
   for (const source of ['startup', 'resume-other', 'prefix-fork']) assert.equal(matcher.test(source), false);
-  for (const groups of Object.values(registration.hooks)) for (const group of groups) for (const hook of group.hooks) {
+  for (const groups of Object.values(registration.hooks)) for (const group of groups) {
+    assert.equal(group.hooks.length, 1);
+    const [hook] = group.hooks;
     assert.equal(hook.type, 'command');
-    assert.equal(hook.command, 'node "${PLUGIN_ROOT}/hooks/task-preflight.mjs"');
+    checkedWindowsCommand(hook, installed);
+    assert.equal(hook.command, registration.hooks.UserPromptSubmit[0].hooks[0].command);
     assert.equal(hook.timeout, 5);
     assert.equal(hook.additionalContextLimit, 0);
-    assert.match(hook.statusMessage, /DeepSeek/);
+    assert.match(hook.statusMessage, /DeepSeek 与 Qwen/);
   }
 });
 
 test('a realistic 15 KiB Skill and its final rule remain intact', async t => {
-  const content = paddedSkill(15_360) + '\n最终规则：分别验证两个后端。\n';
+  const content = paddedSkill(15_360) + '\n最终规则：每条辅助通道分别验收。\n';
   const f = await fixture(t, content);
   assertLoaded(await invoke({env: {CODEX_HOME: f.codexHome}, home: f.home}), 'UserPromptSubmit', content);
 });
@@ -237,11 +279,18 @@ test('missing installed Skill reports failure without falling back to a differen
   assertFailure(await invoke({env: {CODEX_HOME: f.codexHome}, home: f.home}), [f.codexHome, f.skillPath], 'UserPromptSubmit');
 });
 
-test('home/.codex supplies the installed Skill when no configured CODEX_HOME is present', async t => {
+test('home/.codex supplies the installed Skill when CODEX_HOME and runtime.json are both absent', async t => {
   const f = await fixture(t);
   await mkdir(join(f.home, '.codex', 'skills', 'deepseek-helper'), {recursive: true});
   await copyFile(f.skillPath, join(f.home, '.codex', 'skills', 'deepseek-helper', 'SKILL.md'));
-  assertLoaded(await invoke({env: {}, home: f.home}), 'UserPromptSubmit', fixtureSkill);
+  const standalone = join(f.root, 'task-preflight.mjs');
+  await copyFile(hookPath, standalone);
+  const result = await childRun(t, standalone, JSON.stringify({hook_event_name: 'UserPromptSubmit'}), {
+    CODEX_HOME: '', HOME: f.home, USERPROFILE: f.home
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assertLoaded({value: JSON.parse(result.stdout), output: result.stdout}, 'UserPromptSubmit', fixtureSkill);
 });
 
 test('exactly 32 KiB Skill is accepted and one additional byte is rejected', async t => {
@@ -328,7 +377,12 @@ test('installed commandWindows forwards stdin and UTF-8 output through actual Po
   const pluginRoot = join(f.root, '实际 插件 中文 空格');
   await mkdir(join(pluginRoot, 'hooks'), {recursive: true});
   await copyFile(hookPath, join(pluginRoot, 'hooks', 'task-preflight.mjs'));
-  const {commandWindows} = makeTaskHookCommands(process.execPath);
+  const {registration, installed} = await readRegistration();
+  const registered = checkedWindowsCommand(registration.hooks.UserPromptSubmit[0].hooks[0], installed);
+  // A packaged plugin has no checkout or installer. Exercise its own command.
+  // In a source checkout keep testing the installer's generated command.
+  const commandWindows = installed ? registered
+    : (await import('../../../scripts/install.mjs')).makeTaskHookCommands(process.execPath).commandWindows;
   const encoded = /-EncodedCommand ([A-Za-z0-9+/]+=*)$/.exec(commandWindows)?.[1];
   assert.ok(encoded, 'Installer emits an encoded PowerShell command');
   const input = JSON.stringify({hook_event_name: 'UserPromptSubmit', prompt: '中文任务 🐋 UTF8_STDIN_SENTINEL_726'});

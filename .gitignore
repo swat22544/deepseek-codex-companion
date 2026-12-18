@@ -19,5 +19,10 @@ invocation.patch.yml
 **/runs/
 **/artifacts/
 *.zip
+**/attestation.ndjson
+**/*.decisions.json
+**/deepseek-runs/
+**/gemini-reviewer/sessions/
+**/gemini-reviewer/profile/
 .DS_Store
 Thumbs.db

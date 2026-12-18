@@ -20,19 +20,20 @@ async function fixture(t){
 
 test('ZCode monitor records GLM identity while Harness retains DeepSeek',async t=>{
  const root=await fixture(t);
- for(const [backend,label,model,display]of [['harness','Harness','deepseek-flash','DeepSeek-V4.1-Flash-1017'],['zcode','ZCode','GLM-5.3-Flash','GLM-5.3-Flash']]){
+ for(const [backend,label,model,display]of [['harness','Harness','deepseek-flash','DeepSeek-V4.1-Flash-1214'],['zcode','ZCode','GLM-5.3-Flash','GLM-5.3-Flash']]){
   const monitor=await createMonitor({backend,instruction:'Backend identity fixture'},{directory:join(root,'runs')});
   try{
-   const reasoningEffort=backend==='zcode'?'high':'max',effortLabel=backend==='zcode'?'High':'Max';
+   const reasoningEffort='high',effortLabel=backend==='zcode'?'High':'XHigh → High';
+   const expected=backend==='harness'?{model,reasoningEffort,requestedEffort:'xhigh',release:'1214'}:{model,reasoningEffort};
    const initial=JSON.parse(await readFile(monitor.path,'utf8'));
    assert.equal(initial.modelSelectionVerified,false);
-   assert.deepEqual(initial.model,{model,reasoningEffort});
+   assert.deepEqual(initial.model,expected);
    monitor.harness({type:'session'});
    monitor.control({event:'model',model:'PRIVATE_MODEL',reasoningEffort:'PRIVATE_EFFORT'});
    await monitor.finish({ok:true,policyActive:true,modelSelectionVerified:true,final:{text:'fixture complete'}});
    const final=await getRun(monitor.id,root);
    assert.equal(final.backend,backend);
-   assert.deepEqual(final.model,{model,reasoningEffort});
+   assert.deepEqual(final.model,expected);
    assert.equal(final.modelSelectionVerified,true);
    assert.equal(final.events.find(event=>event.kind==='session').label,`${display} 已启动 · ${label}`);
    assert.equal(final.events.find(event=>event.kind==='model').label,`${display} / ${effortLabel} 已确认 · ${label}`);
@@ -73,6 +74,36 @@ test('monitor store filters model metadata and does not relay unknown or mismatc
   }
  }
  for(const backend of ['PRIVATE',{},['zcode'],'constructor','retired-backend'])assert.equal(summary({backend}),null);
+});
+
+test('summary and detail whitelist both Qwen lanes and explicit DeepSeek releases',async t=>{
+ const root=await fixture(t);
+ const deepseek={model:'deepseek-flash',reasoningEffort:'max'};
+ const local={model:'qwen3.8-27b',reasoningEffort:'medium'};
+ const cases=[
+  ['harness',{model:'deepseek-flash',release:'1214',reasoningEffort:'high',requestedEffort:'xhigh'},true],
+  ['harness',{...deepseek,requestedEffort:'xhigh'},false],
+  ['harness',{...deepseek,reasoningEffort:'high',requestedEffort:'PRIVATE'},false],
+  ['harness',{...deepseek,reasoningEffort:'high',requestedEffort:['xhigh']},false],
+  ['harness',deepseek,true],['harness',{...deepseek,release:'1017'},true],['harness',{...deepseek,release:'1214'},true],
+  ['harness',{...deepseek,release:'PRIVATE'},false],['harness',{...deepseek,release:1214},false],['harness',local,false]
+ ];
+ for(const backend of ['qwen-a','qwen-b']){
+  for(const reasoningEffort of ['medium','xhigh','high','max',null,['medium']]){
+   cases.push([backend,{...local,reasoningEffort},['medium','xhigh'].includes(reasoningEffort)]);
+  }
+  cases.push([backend,deepseek,false],[backend,{model:'GLM-5.3-Flash',reasoningEffort:'high'},false]);
+ }
+ for(const [backend,model,valid]of cases){
+  const record={id:randomUUID(),version:1,backend,done:true,startedAt:new Date().toISOString(),modelSelectionVerified:true,model:{...model,metadata:'PRIVATE'}};
+  await writeFile(join(root,'runs',record.id+'.json'),JSON.stringify(record));
+  for(const output of [summary(record),await getRun(record.id,root)]){
+   assert.equal(output.backend,backend);
+   assert.deepEqual(output.model,valid?model:null);
+   assert.equal(output.modelSelectionVerified,valid);
+   assert.equal(JSON.stringify(output).includes('PRIVATE'),false);
+  }
+ }
 });
 
 test('HTTP monitor exposes supported backends and rejects unsupported records',async t=>{

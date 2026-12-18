@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, writeFile} from 'node:fs/promises';
+import {mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startServer} from '../server/http.mjs';
@@ -9,6 +9,7 @@ import {readServiceConfig} from '../server/service-config.mjs';
 const close = server => new Promise(resolve => server.close(resolve));
 
 test('configured address and capability survive a full server restart', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../plugin.json', import.meta.url), 'utf8'));
   const root = await mkdtemp(join(tmpdir(), 'monitor-stable-address-'));
   const initial = await startServer({root});
   const port = Number(new URL(initial.url).port), token = initial.token;
@@ -19,7 +20,9 @@ test('configured address and capability survive a full server restart', async ()
     try {
       assert.equal(restarted.url, initial.url);
       const base = new URL(initial.url).origin;
-      assert.equal((await fetch(base + '/api/health', {headers: {Authorization: 'Bearer ' + token}})).status, 200);
+      const health = await fetch(base + '/api/health', {headers: {Authorization: 'Bearer ' + token}});
+      assert.equal(health.status, 200);
+      assert.equal((await health.json()).version, manifest.version);
       assert.equal((await fetch(base + '/api/runs')).status, 401);
       assert.equal((await fetch(base + '/api/runs', {headers: {Authorization: 'Bearer ' + token, Origin: 'https://example.com'}})).status, 403);
     } finally { await close(restarted.server); }

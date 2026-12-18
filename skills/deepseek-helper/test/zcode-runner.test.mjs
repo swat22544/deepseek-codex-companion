@@ -6,13 +6,19 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {buildZCodeConfig,verifyZCodeSnapshot,zcodeToolNames,createZCodeClient,ZCODE_MODEL,mergeCleanup,assertCleanZCodeAncestors} from '../scripts/zcode-runner.mjs';
+import {buildZCodeConfig,verifyZCodeSnapshot,zcodeToolNames,createZCodeClient,ZCODE_MODEL,mergeCleanup,assertCleanZCodeAncestors,verifyZCodeCliVersion} from '../scripts/zcode-runner.mjs';
 const require=createRequire(import.meta.url);
 const {ENDPOINT,validateWireRequest,createSseInspector}=require('../scripts/zcode-guard.cjs');
 const policy={sessionId:'sess_test',allowedTools:[]};
 const body=()=>({model:'GLM-5.3-Flash',reasoning_effort:'high',thinking:{type:'enabled'},enable_thinking:true,reasoning:{effort:'high'},stream:true,messages:[{role:'user',content:'supplied task'}]});
 const validate=(value,options={})=>validateWireRequest(options.url??ENDPOINT,{method:'POST',body:JSON.stringify(value),...options.init},options.policy??policy);
 const snapshot=()=>({session:{sessionId:'sess_test'},projection:{sessionId:'sess_test',status:'idle',turnCount:1,activeToolCalls:[],pendingPermissions:[]},settings:{model:{current:{providerId:'zai-standard-api',modelId:'GLM-5.3-Flash',options:{reasoningLevel:'high'}}},thoughtLevel:{current:'high',available:[{value:'low'},{value:'high'},{value:'max'}]}}});
+
+test('CLI compatibility accepts reviewed versions and rejects unreviewed or ambiguous output',()=>{
+  assert.equal(verifyZCodeCliVersion('0.16.9\r\n'),'0.16.9');
+  assert.equal(verifyZCodeCliVersion('0.17.0\n'),'0.17.0');
+  for(const output of ['0.16.8','0.17.1','0.18.0','zcode 0.17.0','0.17.0\n0.16.9','',null,17])assert.throws(()=>verifyZCodeCliVersion(output),/review another version/);
+});
 
 test('ZCode exact standard API model and configured high effort are independently fixed',()=>{
   assert.deepEqual(ZCODE_MODEL,{provider:'zai-standard-api',model:'GLM-5.3-Flash',reasoningEffort:'high'});

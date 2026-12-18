@@ -4,7 +4,7 @@ import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const repository=resolve(dirname(fileURLToPath(import.meta.url)),'..');
-const testDirectories=['test','skills/deepseek-helper/test','plugins/deepseek-monitor/test'];
+const testDirectories=['test','skills/deepseek-helper/test','skills/gemini-reviewer/test','plugins/deepseek-monitor/test'];
 
 // Node's default recursive discovery also visits ignored candidate artifacts.
 // Only the committed test locations may supply executable test files.

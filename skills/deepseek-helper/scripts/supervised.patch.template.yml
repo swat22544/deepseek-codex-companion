@@ -1,14 +1,15 @@
-# Official deepseek-flash alias: DeepSeek-V4.1-Flash-1017; Harness effort remains max.
-# Invocation-local supervised helper. Native tools disabled; custom snapshot tools only.
+# Official deepseek-flash alias: DeepSeek-V4.1-Flash-1214 as of 2026-12-14. XHigh policy maps to native high.
+# Only supervisor tools may run. Harness 0.2.2-rc.5 selects the executor by plugin.
 - id: agent-default-model
   config:
     provider: deepseek-official
     model: deepseek-flash
-    reasoningEffort: max
+    reasoningEffort: high
 
-- id: tools
-  config:
-    mode: native
+- id: tool-executor-native
+  disabled: false
+- id: tool-executor-ptc
+  disabled: true
 
 - id: headless-runner
   inject: [headlessStartup, credentials, codexSupervisorGuard]
@@ -25,6 +26,10 @@
       name: __GUARD_MODULE_URL__
 
 - id: tool-plugin-manager
+  disabled: true
+- id: tool-working-directory
+  disabled: true
+- id: tool-agent-team
   disabled: true
 - id: tool-bash
   disabled: true

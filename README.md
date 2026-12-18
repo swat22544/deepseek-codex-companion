@@ -5,209 +5,113 @@
   <img src="docs/readme/hero.svg" alt="DeepSeek Codex Companion" width="960" />
 </picture>
 
-<p>
-<strong>让 Codex 统筹，让 DeepSeek 与 GLM 协作。</strong><br />
-<sub>双路受控委派 · 实时进度 · 独立复核</sub>
-</p>
+**Codex 统筹任务，DeepSeek 与本地双路 Qwen 协作，Gemini 独立审核。**
 
-<p>
-<a href="package.json"><img src="https://img.shields.io/github/package-json/v/swat22544/deepseek-codex-companion?style=flat-square&amp;label=version&amp;color=858BFF&amp;labelColor=171C2B" alt="当前版本 1.4.1" /></a>
-<a href="#环境要求"><img src="https://img.shields.io/badge/platform-Windows-687BBD?style=flat-square&amp;labelColor=171C2B" alt="Windows 本地集成" /></a>
-<a href="#harness-与-zcode-的双路分工"><img src="https://img.shields.io/badge/DeepSeek-Flash%20%2F%20Max-8D79BB?style=flat-square&amp;labelColor=171C2B" alt="DeepSeek Flash / Max" /></a>
-<a href="#harness-与-zcode-的双路分工"><img src="https://img.shields.io/badge/GLM-5.3%20Flash%20%2F%20High-128577?style=flat-square&amp;labelColor=171C2B" alt="GLM 5.3 Flash / High" /></a>
-</p>
+[![版本](https://img.shields.io/github/package-json/v/swat22544/deepseek-codex-companion?style=flat-square&label=version)](package.json)
+[![平台](https://img.shields.io/badge/Windows-Node.js%2020.3%2B-687BBD?style=flat-square)](#安装与升级)
 
-<p>
-<a href="#安装"><strong>快速开始</strong></a> &nbsp;·&nbsp;
-<a href="#每次任务先加载协作规则">自动协作 Hook</a> &nbsp;·&nbsp;
-<a href="#协作方式">协作方式</a> &nbsp;·&nbsp;
-<a href="docs/dual-dispatch-validation-2026-10-18.md">验证记录</a> &nbsp;·&nbsp;
-<a href="docs/deepseek-capability-evaluation-2026-10-13.md">能力评估</a>
-</p>
+[安装与升级](#安装与升级) · [双路本地推理](#双路本地推理) · [独立审核](#独立审核) · [监看与验收](#监看与验收) · [更新记录](CHANGELOG.md)
 
-<img src="https://img.mengyilong.vip/4fvt76.png" alt="Codex 主控角色与 DeepSeek 与 GLM 助手协作开发的原创插画" width="900" />
-<br />
-<sub> · <a href="https://github.com/swat22544">swat22544</a></sub>
+<img src="https://img.mengyilong.vip/4fvt76.png" alt="Codex 与辅助代理协作开发的项目插画" width="900" />
 
 </div>
 
-<div align="center">
-<table>
-<tr>
-<td align="center" valign="top" width="32%">
-<strong>01 · 双路协作</strong><br />
-<sub>Harness 与 ZCode 各司其职，<br />独立工作包默认并行推进。</sub>
-</td>
-<td align="center" valign="top" width="32%">
-<strong>02 · 实时监看</strong><br />
-<sub>公开回复、活动与结果，<br />集中呈现在 Codex 面板。</sub>
-</td>
-<td align="center" valign="top" width="32%">
-<strong>03 · 按需委派</strong><br />
-<sub>任务 Hook 先加载规则，<br />Codex 判断分工并复核候选。</sub>
-</td>
-</tr>
-</table>
-</div>
+## 如何分工
 
-<p align="center"><sub>Windows · Node.js ≥ 20 · 版本 1.4.1</sub></p>
+1.5.0 提供两个 Codex Skill 和一个只读监控插件。按任务选择已配置的通道，每份结果由主代理核验后采用。安装包不含模型权重、推理服务器、第三方程序或账号。
 
-## 项目概览
-
-`deepseek-helper` Skill 负责受控委派，`deepseek-monitor` 插件负责展示公开回复、工具活动与状态。Codex 决定任务和范围，Harness 中的 DeepSeek 与 ZCode 中的 GLM 提供候选稿，Codex 独立复核后再执行和采纳。
-
-当前版本 **1.4.1**，Skill 修订 **`2026-10-25-model-settings`**。技能名称、插件身份与安装路径保持稳定，便于现有任务 Hook 自动读取新版规则。当前仅提供 Harness 和 ZCode 两个后端。
-
-这是 Windows 本地外部代理集成，不是 Codex 原生子代理线程。它不附带模型、账号、密钥或第三方应用程序。
-
-## 协作方式
-
-### Harness 与 ZCode 的双路分工
-
-| 后端 | 模型与思考强度 | 调用入口 |
+| 入口 | 适合的任务 | 模型与思考设置 |
 | --- | --- | --- |
-| `harness` | DeepSeek-V4.1-Flash-1017 / Max；`deepseek-official / deepseek-flash / max` | DeepSeek Harness 后台 CLI |
-| `zcode` | Z.ai API / GLM-5.3-Flash / 高（high）；`zai-standard-api / GLM-5.3-Flash / high` | ZCode 自带 CLI 的 `app-server --stdio` |
+| `harness` | 复杂推演、跨文件分析、实现草案 | DeepSeek Harness 的 `deepseek-flash`，请求 `xhigh`，原生执行 `high` |
+| `qwen-a`、`qwen-b` | 提取、分类、局部函数、独立测试 | 同一 Qwen3.8-27B 服务的两个并发通道，均请求 `xhigh` |
+| `gemini-reviewer` | 审核脱敏快照、复核已采纳问题 | 独立的 Antigravity 官方 CLI，固定 Gemini 4 Neon Extra |
 
-ZCode 固定使用标准 Z.ai API：`https://api.z.ai/api/paas/v4`，协议为 Chat Completions。会话模型、思考等级及实际请求分别核验，不根据桌面下拉框推断已经生效，不自动改用 Coding Plan、其他提供方或模型。
+DeepSeek 使用滚动别名，2026-12-14 的映射为 DeepSeek-V4.1-Flash-1214。服务更新后可能变化。Qwen 服务没有独立回报思考档位。Gemini 使用独立入口，不作为批次 backend，也不操作 Gemini 桌面应用。
 
-两个材料充分、接口明确、没有相互依赖的工作包默认分别委派给两路，通过 `delegate-batch.mjs` 一次启动。每路通常同时一个任务，分别保存请求、会话、预算、候选和结果。同一实现不重复派发。主代理同时推进独立工作，收到候选后核验，再按需提供反馈继续迭代。
+## 安装与升级
 
-只有一个包时也会显式选路：续作优先原后端；一路忙碌时优先可用的空闲一路；没有其他差异时，实现/测试起草优先 GLM，分析/审查优先 DeepSeek。这是起始分配规则，不是能力排名。旧单请求省略 `backend` 仍兼容 Harness，新批次必须明确指定两路。
-
-可直接使用 [双路批次示例](examples/parallel-batch.json)：
-
-```powershell
-node skills/deepseek-helper/scripts/delegate-batch.mjs examples/parallel-batch.json work/parallel-results-001
-```
-
-父目录 `work/` 须已存在，结果目录须为新目录。两路均在等待结果前启动；每路完成即保存独立 JSON，最后汇总为 `batch-result.json`。一路失败不会重试或自动换后端，也不会丢弃另一路结果。`ok` 仍只表示调用证据机械通过，候选需要独立复核。详细请求字段见 [请求协议](skills/deepseek-helper/references/request.md)。
-
-如果个人 `AGENTS.md` 仍写着“默认 Harness”，应将该条改为与新版技能一致的显式选路和独立包默认双路并行规则；安装器不会擅自修改个人指令。
-
-| 模式 | 权限 | 用途 |
-| --- | --- | --- |
-| `text` | 仅处理提供的文本 | 比较、假设、草稿 |
-| `inspect` | 列出、阅读与搜索指定文件的不可变快照 | 审查、故障分析 |
-| `propose` | 快照工具，加隔离候选文件写入 | 实现、测试、补丁、文档 |
-
-辅助代理没有任意终端、项目直接写入、联网工具、凭据操作、插件安装、再委派或自主常驻权限。候选不会自动执行或应用。这是应用层控制，不是操作系统沙箱。
-
-没有“每次任务只能调用一次”的限制。主代理在拆分、实现/测试、新需求和新失败证据出现时重新判断是否适合委派。对同一交付物的同一纠错目标，默认最多追加两轮；不通过改名或切换后端重置次数。简单问答、机械转换及核验成本更高的任务由主代理直接完成。
-
-## 环境要求
-
-- Windows 与 Node.js 20 或以上；本机测试使用 Node.js 24。
-- Harness 适配基于 0.2.0-rc.2，程序根目录包含 `DeepSeek Harness.exe`。
-- ZCode 适配基于内置 CLI 0.16.9，程序根目录包含 `ZCode.exe` 与 `resources/glm/zcode.cjs`。
-- 所需模型已在对应应用中配置并可用。运行器让应用内部复用认证，不把密钥复制到 Skill 或 Hook。
-- Codex 支持本地插件与 Skill。自动任务规则需要支持并信任 `UserPromptSubmit` / `SessionStart` Hook。
-
-## 安装
-
-在本仓库根目录运行：
+在 Windows 使用 Node.js 20.3 或以上版本，建议使用 Node.js 24。进入仓库根目录后运行以下命令。
 
 ```powershell
-node scripts/install.mjs --dsh-home "D:/DeepSeek Harness" --zcode-home "D:/Zcode" --overwrite
+node scripts/install.mjs --help
+node scripts/install.mjs
 ```
 
-首次安装可省略 `--overwrite`；更新时先备份原组件。安装器复制 Skill 和插件，保存应用路径，为 MCP 和 Hook 配置当前 Node 路径，并生成本地插件市场。它不登录账号、不调用模型、不修改全局偏好或自动写 Hook 信任。
+安装器会复制技能和插件、生成本地插件市场并输出 `nextCommands`。按输出注册插件，在 Codex 的 `/hooks` 中审阅并信任 Hook。已注册 `deepseek-monitor@local-personal` 时先核对现有来源，避免重复注册。加载旧版本的监控进程需要重启后才会使用新文件。
 
-继续执行安装结果中的 `nextCommands`：
+- **从 1.4.x 升级**时使用 `node scripts/install.mjs --overwrite`。安装器先备份原组件，输出 `backupDirectory`。旧 ZCode 路径只留在备份里。停止使用 `--zcode-home`，并为单包与批次中的每一项明确指定 backend。历史 GLM 记录仍可回看。
+- **自定义目录**可使用 `--codex-home`。运行时让 `CODEX_HOME` 指向相同目录。使用 `--skip-gemini` 可跳过审核器并保留已有安装。
+- **使用 Harness** 前安装并配置 DeepSeek Harness。本版按 0.2.2-rc.5 的执行器适配。默认程序目录为 `D:/DeepSeek Harness`，可在安装时指定 `--dsh-home` 或运行时设置 `DEEPSEEK_HARNESS_HOME`。Harness 数据目录由 `DSH_HOME` 指定，默认使用主目录下的 `.dsh`。
+- **全局规则**按需合并[示例](examples/AGENTS.deepseek.md)。安装器不自动登录、调用模型或写入全局信任。插件在提交任务和恢复、压缩、派生会话时加载规则。若宿主没有发现插件 Hook，可执行 `node scripts/register-task-hooks.mjs --help` 查看单独登记方式。
+
+## 单包调用
+
+从项目目录启动，以下示例假定当前目录为本仓库。示例请求会将一段虚构工单文本发送给 DeepSeek。结果路径请使用新文件。
 
 ```powershell
-codex plugin marketplace add "<输出的 marketplaceRoot>" --json
-codex plugin add deepseek-monitor@deepseek-codex-companion --json
+$codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+$entry = Join-Path $codexHome 'skills/deepseek-helper/scripts'
+New-Item -ItemType Directory -Force work | Out-Null
+node "$entry/delegate.mjs" "$PWD/examples/text-request.json" "$PWD/work/result-001.json"
+node "$entry/verify-result.mjs" "$PWD/work/result-001.json"
 ```
 
-已经注册为 `deepseek-monitor@local-personal` 时，先通过 `codex plugin list --json` 核对来源，再更新该现有条目，避免重复注册。运行中的监看服务需加载新版文件；位于组件目录之外的监看数据、固定端口及令牌配置保持独立。
+`text` 只使用输入文本，`inspect` 读取已选快照，`propose` 写入隔离候选目录。候选不会自动应用到项目。详见[请求协议](skills/deepseek-helper/references/request.md)及[验收规则](skills/deepseek-helper/references/verification.md)。
 
-| 设置 | 作用 |
+## 双路本地推理
+
+先准备受信的隔离网络和兼容 ninfer 服务。服务需要支持模型列表、流式聊天和 `qwen3.8-27b`，并允许两个并发请求。在调用和校验结果的进程中提供相同的环境配置。若要由 Codex 自动调用，应让启动 Codex 的环境也包含这些变量。
+
+| 变量 | 用途 |
 | --- | --- |
-| `DEEPSEEK_HARNESS_HOME` | Harness 安装根，优先于本地配置，默认 `D:/DeepSeek Harness` |
-| `DEEPSEEK_ZCODE_HOME` | ZCode 安装根，优先于本地配置，默认 `D:/Zcode` |
-| `helper.config.json` | 安装版 Skill 中保存 `installation` 与 `zcodeInstallation` 两个应用路径，不保存账号或密钥 |
-| `DSH_HOME` | Harness 数据目录，默认用户主目录下的 `.dsh` |
-| `CODEX_HOME` / `--codex-home` | Codex 的 Skill、插件与监看数据根 |
+| `QWEN_LOCAL_HOST` | 推理服务器的私网 IPv4 地址 |
+| `QWEN_LOCAL_ADDRESS` | 本机直连网卡的私网 IPv4 地址 |
+| `QWEN_LOCAL_PORT` | 服务端口，默认 8080 |
 
-## 每次任务先加载协作规则
-
-Hook 在每次 `UserPromptSubmit` 时读取已安装的完整 `deepseek-helper/SKILL.md`，并在 `SessionStart` 的 `resume / compact / fork` 时补回规则。它不按会话缓存，不启动模型，不读取或保存用户 prompt，不将用户输入交给后端。是否派遣仍由 Codex 判断。
-
-Hook 使用 `CODEX_HOME`，其次使用安装器生成的运行配置，再使用当前用户默认目录。输入限 1 MiB、Skill 限 32 KiB、输出限 256 KiB；`additionalContextLimit: 0` 配合脚本上限确保完整正文进入上下文。读取失败或内容无效会明确报告，不能声称已加载。
-
-在 Codex `/hooks` 中审核并信任当前定义。若当前宿主未发现插件级 Hook，可以显式登记同一脚本到用户级配置：
+两端必须是不同的 RFC 1918 地址。该通道使用绑定本机网卡的明文 HTTP，仅适合受信隔离网络。任务内容无权更改端点。配置缺失时包含本地任务的批次在派发前失败，单独运行 Harness 无需这些变量。
 
 ```powershell
-node scripts/register-task-hooks.mjs --codex-home "<实际 CODEX_HOME>"
+node "$entry/delegate-batch.mjs" "$PWD/examples/local-batch.json" "$PWD/work/local-001"
+node "$entry/verify-result.mjs" "$PWD/work/local-001/byte-format.json"
+node "$entry/verify-result.mjs" "$PWD/work/local-001/byte-cases.json"
 ```
 
-登记只合并本项目的两个处理器，保留其他 Hook，并备份修改；信任仍通过 Codex 的原生机制审核。不要同时重复启用插件级和用户级处理器。可用 `--remove` 精确移除本项目登记。没有 Hook 时，可采用 [可选协作偏好](examples/AGENTS.deepseek.md)。
+[仅本地示例](examples/local-batch.json)让一路起草函数，另一路根据契约生成用例。[三路示例](examples/parallel-batch.json)另加一项独立的云端审查。只提交相互独立的工作包，每个通道至多一项。批次以新目录保存逐项结果及 `batch-result.json`。客户端活动窗口重叠只能说明观察到了并发活动。
 
-## 调用与监看
+## 独立审核
 
-将 UTF-8 请求写到当前工作目录的 `work/`：
-
-```json
-{
-  "backend": "zcode",
-  "mode": "propose",
-  "taskType": "implement",
-  "instruction": "按指定契约起草候选文件，使用 helper_write_artifact 保存，不运行代码。",
-  "input": "本次接口、边界与交付格式。",
-  "files": ["D:/project/contract.txt"],
-  "taskSize": "medium"
-}
-```
+审核器使用 Windows Antigravity 官方 CLI 1.5.32 和独立的 Google OAuth 配置。安装到固定目录后执行预检。若确实缺少登录，按[首次配置说明](skills/gemini-reviewer/references/run.md)在交互终端运行 `login.mjs`。审核前确认用户授权、目标文件和内容脱敏。
 
 ```powershell
-node "<CODEX_HOME>/skills/deepseek-helper/scripts/delegate.mjs" "<绝对路径>/work/request.json" "<绝对路径>/work/result.json"
+$review = Join-Path $codexHome 'skills/gemini-reviewer/scripts'
+node "$review/check-environment.mjs"
+# 按运行说明准备 work/review-request.json，文件列表使用绝对路径
+node "$review/review.mjs" "$PWD/work/review-request.json" "$PWD/work/review-result.json"
+node "$review/verify-result.mjs" "$PWD/work/review-request.json" "$PWD/work/review-result.json"
 ```
 
-新请求显式填写 `backend`；仅旧单请求省略时兼容 Harness。完整字段与工具约束见[请求协议](skills/deepseek-helper/references/request.md)。每次使用独立请求和结果文件；材料只提供本次需要的部分，文件名过滤无法识别所有秘密。
+查看 `report.verdict`。当结论为 `ISSUES` 时逐项复现并登记处理依据，采纳后使用新快照和同一需求复审。结论为 `INCOMPLETE` 时仍需补足证据。CLI 中途报告传输错误时，等待同一进程自行恢复或返回最终失败。只有完整的单轮答复、正确的前后调用证据和合格的报告才通过校验。
 
-首次委派前，Skill 会打开 DeepSeek + GLM Monitor。插件ID仍为 `deepseek-monitor`，面板分别标识 Harness/DeepSeek 与 ZCode/GLM，双模型卡可筛选来源，支持状态和搜索组合。没有加载监看工具时可运行：
+## 监看与验收
+
+通过插件的 `monitor_open` 或以下本机入口打开监控面板。返回的链接含访问令牌，仅供本机使用。面板汇总 Qwen A、B 并保留各自状态，展示独立审核结论、采纳计数和公开回复。
 
 ```powershell
-node "<CODEX_HOME>/plugins/deepseek-monitor/server/launch.mjs"
+node "$codexHome/plugins/deepseek-monitor/server/launch.mjs"
 ```
 
-服务仅监听 `127.0.0.1`，用输出的 `url` 打开 Codex 浏览器面板。链接包含本机访问令牌，不应分享。监看只显示公开回复、过滤后的活动与候选元数据，不展示隐藏推理或工具参数。监看中断不证明模型失败，应以结果文件与进程状态核对，不能因监看故障重复请求模型。
+![以模拟任务展示三组监控状态](docs/monitor-preview-1.5.png)
 
-![DeepSeek 与 GLM 协作面板，使用明确标注的预览样例](docs/monitor-dual-preview.png)
+| 通道 | 小、中、大任务的时间策略 | 无进展保护 |
+| --- | --- | --- |
+| Qwen A / B | 15、20、45 分钟各档只提醒一次，继续等待原调用 | 3、7、10 分钟 |
+| DeepSeek Harness | 5、20、45 分钟为总时限 | 3、7、10 分钟 |
+| Gemini | 初始化后 20 分钟提醒一次，继续接收原会话 | 由独立审核器处理 |
 
-双模型总览、来源与状态筛选、公开回复、活动和候选文件。截图使用预览样例，真实调用证据见下方验证记录。
+Qwen 单路请求上限为 262,144 tokens，实际可用量受输入、思考和共享缓存影响。心跳不延长无进展时限。显式设置 `timeoutMs` 或 `totalTimeoutMs` 会启用硬时限。长度截断会报告已知用量并拒绝残缺结果。参阅[时间预算](skills/deepseek-helper/references/timeouts.md)、[错误诊断](skills/deepseek-helper/references/diagnostics.md)和[机械检查器](skills/deepseek-helper/references/verification-contract.md)。
 
-## 时间预算与验收
+## 离线测试与隐私
 
-小、中、大任务的总时限 / 无进展时限分别为 **5 / 3、20 / 7、45 / 10 分钟**。可按实际复杂度显式选择 `taskSize`，独立时限最多 60 分钟。旧 `timeoutMs` 仍是显式总时限；要使用自动分档，应省略它。两路独立计时，面板刷新与心跳不会续期，所有进展也不会延长总预算。[时间预算说明](skills/deepseek-helper/references/timeouts.md)
+运行 `node scripts/test.mjs` 测试安装、任务注册、受控调用、审核器和面板。入口只枚举正式测试目录。离线通过后，实际模型、额度与服务能力仍需在各自环境中核实。历史记录见[变更日志](CHANGELOG.md)。
 
-验收分三层：
-
-1. 调用完成：检查退出码、后端、固定模型、运行证据、完成原因、工具记录与进程清理。
-2. 交付符合契约：候选代码、解释、源码引用、边界示例和测试预期分别独立核验。
-3. 主代理决定采用：只采用已核验部分，运行必要测试后才应用；测试通过不等于已经应用。
-
-`verify-result.mjs` 只做机械检查，不执行或采纳候选。[机械检查器说明](skills/deepseek-helper/references/verification-contract.md)
-
-ZCode 失败诊断保留固定白名单错误类型、实际 HTTP 状态与来源，不保存原始错误正文、响应体、请求头、密钥或隐藏推理。缺失信息保持未知；不会自动重试、切换后端或改凭据。[错误诊断说明](skills/deepseek-helper/references/diagnostics.md)
-
-## 验证与能力边界
-
-运行正式离线测试：
-
-```powershell
-node scripts/test.mjs
-```
-
-测试入口只枚举正式测试目录，避免执行 `work/` 中的候选文件。离线故障注入、Hook 触发、真实模型调用和候选语义验证分别报告，不用其中一项代替另一项。
-
-2026-10-18 的 1.4.1 长响应修复通过 **242/242 离线测试**，包含旧 8 MiB 限额反例、跨限额流式输入、错误诊断全链路与取消竞争；本地模拟不代表真实长连接已经通过服务端验收。[长任务排查记录](docs/zcode-long-stream-validation-2026-10-18.md)
-
-2026-10-18 的 1.4.0 本地验收：**227/227 离线测试通过**；新版批次入口的 Harness 与 ZCode 真实任务相隔约1毫秒启动、分别完成并通过机械核验；运行中取消测试确认两路进程树清理完成。交付语义另行核验：审查结论已复现；测试候选的一个异常输入边界不符合契约，未原样采用。浏览器检查覆盖双路筛选、空结果、键盘页签、深浅主题和320–1280像素布局，未做真实手机验收。[双路调度与面板验证记录](docs/dual-dispatch-validation-2026-10-18.md)
-
-此前2026-10-15的1.3.0接入验收为 **215/215 离线测试通过**、原生 Codex 两轮 Hook 全文注入通过，以及一次真实 ZCode 候选交付通过 **54/54 独立边界用例**。这些均为限定范围的验收，不是模型的一般可靠率。
-
-[DeepSeek 受控辅助能力评估](docs/deepseek-capability-evaluation-2026-10-13.md) 只覆盖当时的 Harness 与 DeepSeek 组合，不能推定 GLM 的可靠性。一次调用成功不等于全面能力评估，也没有据此宣称节省额度或提速比例。ZCode 迁移及本地安装验收见[本次验证记录](docs/zcode-migration-validation-2026-10-15.md)。
-
-本地请求、结果、快照、候选和服务令牌不发布到仓库。主代理选定的材料会发送到所选后端对应的模型服务。本项目与 OpenAI、Codex、DeepSeek、DeepSeek Harness、Z.ai 或 ZCode 官方发布无隶属关系。
+只发送必要且已脱敏的材料。本地的配置、请求、日志、快照、候选、审核结果、账号和备份都应留在公开仓库之外。项目由社区维护，与所列产品的官方发布无隶属关系。

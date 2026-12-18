@@ -59,26 +59,31 @@ export function resolveTimeoutPolicy(request, snapshots = []) {
     : request.mode === 'inspect' || request.mode === 'propose' || totalBytes >= 16 * 1024 ? 'medium' : 'small';
   const taskSize = explicitSize ? request.taskSize : automaticSize;
   const explicitTotal = has(request, 'totalTimeoutMs') || has(request, 'timeoutMs');
+  const local = request.backend === 'qwen-a' || request.backend === 'qwen-b';
+  const reminder = local && !explicitTotal;
+  const defaultTotal = local && taskSize === 'small' ? 15 * 60 * 1000 : DEFAULTS[taskSize].total;
   const totalTimeoutMs = has(request, 'totalTimeoutMs') ? request.totalTimeoutMs
-    : has(request, 'timeoutMs') ? request.timeoutMs : DEFAULTS[taskSize].total;
+    : has(request, 'timeoutMs') ? request.timeoutMs : defaultTotal;
   const explicitIdle = has(request, 'idleTimeoutMs');
   const idleTimeoutMs = explicitIdle ? request.idleTimeoutMs : Math.min(DEFAULTS[taskSize].idle, totalTimeoutMs);
-  if (idleTimeoutMs > totalTimeoutMs) throw new Error('idleTimeoutMs must not exceed the resolved total task timeout.');
+  if (!reminder && idleTimeoutMs > totalTimeoutMs) throw new Error('idleTimeoutMs must not exceed the resolved total task timeout.');
   return {
     taskSize, sizeSource: explicitSize ? 'explicit' : 'auto',
     totalTimeoutMs, idleTimeoutMs,
+    ...(local ? { totalMode: reminder ? 'reminder' : 'hard' } : {}),
     totalSource: explicitTotal ? 'explicit' : 'auto', idleSource: explicitIdle ? 'explicit' : 'auto',
     inputBytes, fileCount, snapshotBytes,
   };
 }
 
-/** Independent total and inactivity budgets; valid progress can never extend total time. */
+/** Local automatic totals count down to a reminder. Inactivity is always a hard limit. */
 export function createProgressClock(policy, { now = () => performance.now() } = {}) {
   if (!policy || typeof policy !== 'object') throw new Error('A resolved timeout policy is required.');
-  const { totalTimeoutMs, idleTimeoutMs } = policy;
+  const { totalTimeoutMs, idleTimeoutMs, totalMode = 'hard' } = policy;
+  if (totalMode !== 'hard' && totalMode !== 'reminder') throw new Error('Invalid totalMode.');
   validateDuration(totalTimeoutMs, 'totalTimeoutMs');
   validateDuration(idleTimeoutMs, 'idleTimeoutMs');
-  if (idleTimeoutMs > totalTimeoutMs) throw new Error('idleTimeoutMs must not exceed totalTimeoutMs.');
+  if (totalMode === 'hard' && idleTimeoutMs > totalTimeoutMs) throw new Error('idleTimeoutMs must not exceed totalTimeoutMs.');
   if (typeof now !== 'function') throw new Error('now must be a function.');
   let lastNow = -Infinity;
   const readTime = () => {
@@ -102,7 +107,7 @@ export function createProgressClock(policy, { now = () => performance.now() } = 
     };
   };
   const expiredAt = state => {
-    if (state.totalElapsedMs >= totalTimeoutMs) return { kind: 'total', limitMs: totalTimeoutMs, elapsedMs: state.totalElapsedMs, ...state };
+    if (totalMode === 'hard' && state.totalElapsedMs >= totalTimeoutMs) return { kind: 'total', limitMs: totalTimeoutMs, elapsedMs: state.totalElapsedMs, ...state };
     if (state.idleElapsedMs >= idleTimeoutMs) return { kind: 'idle', limitMs: idleTimeoutMs, elapsedMs: state.idleElapsedMs, ...state };
     return null;
   };

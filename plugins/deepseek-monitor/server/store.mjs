@@ -3,19 +3,68 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 export const dataRoot=join(process.env.CODEX_HOME||join(homedir(),'.codex'),'deepseek-monitor');
 const idPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const safeBackend=value=>value===undefined||value==='harness'?'harness':value==='zcode'?'zcode':null;
+const safeBackend=value=>value===undefined?'harness':['harness','qwen-a','qwen-b','gemini','zcode'].includes(value)?value:null;
 function safeModel(value,backend){
-  const model=backend==='zcode'?'GLM-5.3-Flash':'deepseek-flash';
+  if(backend==='gemini')return value?.model==='gemini-4-neon-xhigh'&&value.reasoningEffort==='xhigh'
+    ?{model:'gemini-4-neon-xhigh',reasoningEffort:'xhigh'}:null;
   const reasoningEffort=value?.reasoningEffort;
-  const validEffort=reasoningEffort==='max'||(backend==='zcode'&&reasoningEffort==='high');
-  return value?.model===model&&validEffort?{model,reasoningEffort}:null;
+  if(backend==='qwen-a'||backend==='qwen-b')return value?.model==='qwen3.8-27b'&&['medium','xhigh'].includes(reasoningEffort)
+    ?{model:'qwen3.8-27b',reasoningEffort}:null;
+  if(backend==='zcode')return value?.model==='GLM-5.3-Flash'&&['max','high'].includes(reasoningEffort)
+    ?{model:'GLM-5.3-Flash',reasoningEffort}:null;
+  if(value?.model!=='deepseek-flash')return null;
+  const model={model:'deepseek-flash',reasoningEffort};
+  if(reasoningEffort==='high'&&value.requestedEffort==='xhigh')model.requestedEffort='xhigh';
+  else if(reasoningEffort!=='max'||value.requestedEffort!==undefined)return null;
+  // The alias was shared by different releases. Never infer one from its name.
+  if(value.release===undefined)return model;
+  return ['1017','1214'].includes(value.release)?{...model,release:value.release}:null;
+}
+const isCount=n=>Number.isSafeInteger(n)&&n>=0;
+const localQwen=backend=>backend==='qwen-a'||backend==='qwen-b';
+function safeGeneration(value,backend){
+  if(!localQwen(backend)||!value||typeof value!=='object'||Array.isArray(value)||
+     !isCount(value.maxTokens)||value.maxTokens===0)return undefined;
+  const out={maxTokens:value.maxTokens};
+  for(const key of ['promptTokens','completionTokens'])if(isCount(value[key]))out[key]=value[key];
+  if(['length','stop'].includes(value.finish))out.finish=value.finish;
+  return out;
+}
+function safeReview(value){
+  if(!value||typeof value!=='object'||Array.isArray(value))return;
+  const out={},counts={};
+  if(['PASS','ISSUES','INCOMPLETE'].includes(value.verdict))out.verdict=value.verdict;
+  if(isCount(value.round)&&value.round<=2)out.round=value.round;
+  for(const key of ['accepted','dismissed','inputTokens','outputTokens','thinkingTokens']){
+    if(isCount(value[key]))out[key]=value[key];
+  }
+  for(const key of ['P0','P1','P2','P3']){
+    if(isCount(value.counts?.[key]))counts[key]=value.counts[key];
+  }
+  if(Object.keys(counts).length)out.counts=counts;
+  if(Object.keys(out).length)return out;
+}
+// Gemini records have no file artifacts, tool arguments, raw CLI messages or drafts.
+function reviewDetail(record){
+  const r=summary(record);
+  r.version=1;
+  r.done=record.done===true;
+  r.reply=typeof record.reply==='string'?record.reply:'';
+  r.events=Array.isArray(record.events)?record.events.filter(e=>e&&typeof e.label==='string').map(e=>({
+    label:e.label,at:validTimestamp(e.at)?e.at:null,
+    kind:typeof e.kind==='string'?e.kind:undefined,
+    status:typeof e.status==='string'?e.status:undefined
+  })):[];
+  r.artifacts=[];
+  if(typeof record.error==='string')r.error=record.error;
+  return r;
 }
 const validTimestamp=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)&&Number.isFinite(Date.parse(value));
 export async function getRun(id,root=dataRoot){
   if(!idPattern.test(id))throw new Error('Invalid run id');
   const path=join(root,'runs',id+'.json');
   if((await stat(path)).size>5*1024*1024)throw new Error('Run exceeds size limit');
-  const r=JSON.parse(await readFile(path,'utf8'));
+  let r=JSON.parse(await readFile(path,'utf8'));
   if(!r||typeof r!=='object'||Array.isArray(r)||r.id!==id||r.version!==1)throw new Error('Invalid run record');
   // Legacy records may omit a timestamp. Corrupt starts cannot reach sorting;
   // corrupt heartbeats must never make unfinished records indefinitely live.
@@ -28,6 +77,13 @@ export async function getRun(id,root=dataRoot){
   r.backend=safeBackend(r.backend);
   if(r.backend===null)throw new Error('Unsupported run backend');
   r.model=safeModel(r.model,r.backend);
+  r.modelSelectionVerified=Boolean(r.model)&&r.modelSelectionVerified===true;
+  if(r.backend==='gemini')r=reviewDetail(r);
+  else delete r.review;
+  // Detail and list share the same whitelist. No provider objects or partial output.
+  if(Object.hasOwn(r,'generation'))r.generation=safeGeneration(r.generation,r.backend);
+  if(Object.hasOwn(r,'timing')&&r.timing!==null)r.timing=safeTiming(r.timing,r.backend);
+  if(Object.hasOwn(r,'timeout'))r.timeout=safeTimeout(r.timeout);
   if(Object.hasOwn(r,'error')&&typeof r.error!=='string')r.error=null;
   if(Object.hasOwn(r,'errorDetails'))r.errorDetails=safeErrorDetails(r.errorDetails);
   if(Object.hasOwn(r,'errorEvidence'))r.errorEvidence=safeErrorEvidence(r.errorEvidence);
@@ -36,13 +92,14 @@ export async function getRun(id,root=dataRoot){
   return r;
 }
 // List/MCP summaries must not forward arbitrary nested data from run files.
-function safeTiming(value){
+function safeTiming(value,backend){
   if(!value||typeof value!=='object'||Array.isArray(value))return undefined;
   const out={};
   for(const key of ['totalTimeoutMs','idleTimeoutMs','inputBytes','fileCount','snapshotBytes','totalElapsedMs','idleElapsedMs','totalRemainingMs','idleRemainingMs']){
     if(typeof value[key]==='number'&&Number.isFinite(value[key])&&value[key]>=0)out[key]=value[key];
   }
   if(['small','medium','large'].includes(value.taskSize))out.taskSize=value.taskSize;
+  if(localQwen(backend)&&['reminder','hard'].includes(value.totalMode))out.totalMode=value.totalMode;
   for(const key of ['sizeSource','totalSource','idleSource'])if(['auto','explicit'].includes(value[key]))out[key]=value[key];
   if(value.lastProgressKind===null||['start','model_start','model_output','tool_start','tool_completed','final'].includes(value.lastProgressKind))out.lastProgressKind=value.lastProgressKind;
   return Object.keys(out).length?out:undefined;
@@ -75,8 +132,21 @@ export function summary(r){
   const {id,title,status,mode,taskType,startedAt,updatedAt,elapsedMs,policyActive,modelSelectionVerified}=r;
   const backend=safeBackend(r.backend);
   if(backend===null)return null;
-  const result={id,title,backend,status,mode,taskType,startedAt,updatedAt,elapsedMs,model:safeModel(r.model,backend),policyActive,modelSelectionVerified};
-  const timing=safeTiming(r.timing),timeout=safeTimeout(r.timeout);
+  const model=safeModel(r.model,backend);
+  const result={id,title,backend,status,mode,taskType,startedAt,updatedAt,elapsedMs,model,policyActive,modelSelectionVerified:Boolean(model)&&modelSelectionVerified===true};
+  if(backend==='gemini'){
+    const review=safeReview(r.review);
+    if(review)result.review=review;
+    result.title=typeof title==='string'?title:'Gemini 独立审核';
+    result.status=['preparing','running','failed','completed','interrupted'].includes(status)?status:'unknown';
+    result.mode='review';
+    result.taskType='review';
+    result.elapsedMs=isCount(elapsedMs)?elapsedMs:undefined;
+    result.policyActive=policyActive===true;
+  }
+  const generation=safeGeneration(r.generation,backend);
+  if(generation!==undefined)result.generation=generation;
+  const timing=safeTiming(r.timing,backend),timeout=safeTimeout(r.timeout);
   if(timing!==undefined)result.timing=timing;
   if(timeout!==undefined)result.timeout=timeout;
   if(Object.hasOwn(r,'errorDetails'))result.errorDetails=safeErrorDetails(r.errorDetails);

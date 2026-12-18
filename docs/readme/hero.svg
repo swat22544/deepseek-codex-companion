@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="300" viewBox="0 0 1280 300" role="img" aria-labelledby="title desc">
   <title id="title">DeepSeek Codex Companion</title>
-  <desc id="desc">Two helpers. One supervised workflow. Harness and ZCode, coordinated and verified by Codex.</desc>
+  <desc id="desc">DeepSeek Harness, two local Qwen lanes and independent Gemini review.</desc>
   <defs>
     <linearGradient id="canvas" x1="0" y1="0" x2="1" y2="1">
       <stop stop-color="#111827"/>
@@ -36,12 +36,12 @@
   <g font-family="Segoe UI, Inter, Arial, sans-serif">
     <text x="268" y="82" fill="#969DB5" font-size="13" font-weight="600" letter-spacing="3">CODEX × DEEPSEEK</text>
     <text x="263" y="154" font-size="58" font-weight="650" letter-spacing="-1.9"><tspan fill="#A7B2FF">DeepSeek</tspan><tspan fill="#F1F3FA"> Codex Companion</tspan></text>
-    <text x="268" y="199" fill="#A4AEC4" font-size="19">Two helpers. One supervised workflow.</text>
+    <text x="268" y="199" fill="#A4AEC4" font-size="19">DeepSeek, dual Qwen and Gemini review.</text>
     <path d="M268 231h936" stroke="url(#rule)" stroke-width="1.5"/>
     <circle cx="273" cy="260" r="3.5" fill="#6C9FFF"/>
     <text x="287" y="264" fill="#B9C2D9" font-size="12" font-weight="600" letter-spacing="1.1">HARNESS</text>
     <circle cx="406" cy="260" r="3.5" fill="#AC98FF"/>
-    <text x="420" y="264" fill="#B9C2D9" font-size="12" font-weight="600" letter-spacing="1.1">ZCODE</text>
-    <text x="1204" y="264" text-anchor="end" fill="#7C88A5" font-size="12" letter-spacing="1.2">PLAN / DELEGATE / VERIFY</text>
+    <text x="420" y="264" fill="#B9C2D9" font-size="12" font-weight="600" letter-spacing="1.1">QWEN × 2</text>
+    <text x="1204" y="264" text-anchor="end" fill="#7C88A5" font-size="12" letter-spacing="1.2">GEMINI REVIEW</text>
   </g>
 </svg>

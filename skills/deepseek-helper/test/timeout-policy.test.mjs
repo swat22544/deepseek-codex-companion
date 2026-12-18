@@ -185,3 +185,94 @@ test('an explicit sixty-minute budget can progress until its fixed deadline with
   assert.equal(clock.snapshot().idleRemainingMs, 5 * minute);
   assert.equal(clock.snapshot().totalRemainingMs, 0);
 });
+
+test('both local lanes keep generating through and beyond every automatic reminder', () => {
+  for (const backend of ['qwen-a', 'qwen-b']) {
+    for (const [taskSize, reminderMinutes, idleMinutes] of [['small',15,3], ['medium',20,7], ['large',45,10]]) {
+      const policy = resolveTimeoutPolicy({ ...base, backend, taskSize });
+      assert.equal(policy.totalMode, 'reminder');
+      assert.equal(policy.totalSource, 'auto');
+      assert.equal(policy.totalTimeoutMs, reminderMinutes * minute);
+      assert.equal(policy.idleTimeoutMs, idleMinutes * minute);
+      let time = 0;
+      const clock = createProgressClock(policy, { now: () => time });
+      for (let elapsed = 1; elapsed <= 120; elapsed++) {
+        time = elapsed * minute;
+        assert.equal(clock.expired(), null);
+        assert.equal(clock.snapshot().totalRemainingMs, Math.max(0, reminderMinutes - elapsed) * minute);
+        assert.equal(clock.markProgress('model_output'), true);
+      }
+      assert.equal(clock.markProgress('tool_start'), true);
+      time += 500;
+      assert.equal(clock.markProgress('tool_completed'), true);
+      assert.equal(clock.markProgress('final'), true);
+      assert.equal(clock.expired(), null);
+    }
+  }
+});
+
+test('local reminders never reset idle time or revive expired work', () => {
+  const policy = resolveTimeoutPolicy({ ...base, backend: 'qwen-a' });
+  assert.equal(policy.sizeSource, 'auto');
+  assert.equal(policy.totalTimeoutMs, 15 * minute);
+  for (const lastMinute of [0, 12, 14, 17]) {
+    let time = 0;
+    const clock = createProgressClock(policy, { now: () => time });
+    for (let elapsed = 1; elapsed <= lastMinute; elapsed++) {
+      time = elapsed * minute;
+      assert.equal(clock.markProgress('model_output'), true);
+    }
+    time += 3 * minute - 1;
+    assert.equal(clock.markProgress('heartbeat'), false);
+    assert.equal(clock.expired(), null);
+    assert.equal(clock.snapshot().idleRemainingMs, 1);
+    time++;
+    assert.equal(clock.markProgress('model_output'), false);
+    assert.equal(clock.expired().kind, 'idle');
+    assert.equal(clock.expired().limitMs, 3 * minute);
+    time += 60 * minute;
+    assert.equal(clock.markProgress('final'), false);
+    assert.equal(clock.expired().kind, 'idle');
+  }
+});
+
+test('local explicit inactivity may outlast the reminder but remains bounded', () => {
+  const request = { ...base, backend: 'qwen-b', mode: 'inspect', idleTimeoutMs: 25 * minute };
+  const policy = resolveTimeoutPolicy(request);
+  assert.equal(policy.totalTimeoutMs, 20 * minute);
+  assert.equal(policy.totalMode, 'reminder');
+  assert.equal(policy.idleSource, 'explicit');
+  let time = 0;
+  const clock = createProgressClock(policy, { now: () => time });
+  time = 20 * minute;
+  assert.equal(clock.expired(), null);
+  assert.equal(clock.snapshot().idleRemainingMs, 5 * minute);
+  time = 25 * minute;
+  assert.equal(clock.expired().kind, 'idle');
+  assert.throws(() => resolveTimeoutPolicy({ ...request, idleTimeoutMs: 60 * minute + 1 }));
+  assert.throws(() => resolveTimeoutPolicy({ ...request, totalTimeoutMs: 20 * minute }));
+});
+
+test('both local explicit total spellings remain hard, while all other backends keep legacy budgets', () => {
+  for (const backend of ['qwen-a', 'qwen-b']) {
+    for (const name of ['timeoutMs', 'totalTimeoutMs']) {
+      const policy = resolveTimeoutPolicy({ ...base, backend, [name]: 5 * minute });
+      assert.equal(policy.totalSource, 'explicit');
+      assert.equal(policy.totalMode, 'hard');
+      let time = 0;
+      const clock = createProgressClock(policy, { now: () => time });
+      policy.totalMode = 'reminder';
+      for (let elapsed = 1; elapsed < 5; elapsed++) {
+        time = elapsed * minute;
+        assert.equal(clock.markProgress('model_output'), true);
+      }
+      time = 5 * minute;
+      assert.equal(clock.expired().kind, 'total');
+      assert.equal(clock.markProgress('model_output'), false);
+    }
+  }
+  for (const backend of ['harness','zcode']) {
+    assert.deepEqual(resolveTimeoutPolicy({ ...base, backend, totalMode: 'reminder' }), resolveTimeoutPolicy(base));
+  }
+  assert.throws(() => createProgressClock({totalTimeoutMs: 5000, idleTimeoutMs: 2000, totalMode: 'unknown'}));
+});

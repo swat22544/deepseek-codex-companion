@@ -3,8 +3,13 @@ import { isAbsolute, basename, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { validateTimeoutOptions } from './timeout-policy.mjs';
 
-// Official deepseek-flash alias serves DeepSeek-V4.1-Flash-1017 (2026-10-17).
-export const MODEL = Object.freeze({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'max' });
+// The official rolling deepseek-flash alias serves DeepSeek-V4.1-Flash-1214 (2026-12-14).
+export const isLocal=backend=>backend==='qwen-a'||backend==='qwen-b';
+export const LOCAL_MODEL='qwen3.8-27b';
+export const REQUESTED_EFFORT='xhigh';
+export const LOCAL_EFFORT=REQUESTED_EFFORT;
+// DeepSeek maps xhigh to high. Harness takes the native spelling only.
+export const MODEL = Object.freeze({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'high' });
 export const MODES = new Set(['text', 'inspect', 'propose']);
 const TASKS = new Set(['extract', 'classify', 'format', 'draft', 'analyze', 'review', 'debug', 'plan', 'implement', 'test-design']);
 export const TOOL_NAMES = ['helper_list_files', 'helper_read_file', 'helper_search_text', 'helper_write_artifact'];
@@ -12,8 +17,8 @@ export const hash = value => createHash('sha256').update(value).digest('hex');
 
 export function validateRequest(request) {
   if (!request || !TASKS.has(request.taskType)) throw new Error('Unsupported taskType. See references/request.md.');
-  const backend = request.backend === undefined ? 'harness' : request.backend;
-  if (!['harness', 'zcode'].includes(backend)) throw new Error('backend must be harness or zcode.');
+  const backend = request.backend;
+  if (backend!=='harness'&&!isLocal(backend)) throw new Error('backend must be harness, qwen-a or qwen-b. ZCode is retired.');
   if (typeof request.instruction !== 'string' || !request.instruction.trim() || typeof request.input !== 'string') throw new Error('instruction and input must be strings; instruction must not be empty.');
   const mode = request.mode ?? 'text';
   if (!MODES.has(mode)) throw new Error('mode must be text, inspect, or propose.');
@@ -25,7 +30,22 @@ export function validateRequest(request) {
   const files = request.files ?? [];
   if (!Array.isArray(files) || files.length > 80 || files.some(p => typeof p !== 'string' || !isAbsolute(p))) throw new Error('files must contain at most 80 absolute file paths.');
   if (mode === 'text' && files.length) throw new Error('Use inspect or propose mode to supply files.');
-  return { ...request, backend, mode, feedback, maxToolCalls, files };
+  if(isLocal(backend)){
+    const options=['backend','title','instruction','input','feedback','mode','taskType','files','taskSize','maxToolCalls','timeoutMs','totalTimeoutMs','idleTimeoutMs','reasoningEffort','artifactNames'];
+    const names=request.artifactNames;
+    if(names!==undefined){
+      if(mode!=='propose'||!Array.isArray(names)||!names.length||names.length>Math.min(3,maxToolCalls))throw Error('Invalid candidate manifest.');
+      for(const name of names)validateArtifactName(name);
+      if(new Set(names.map(n=>n.toLowerCase())).size!==names.length)throw Error('Duplicate candidate name.');
+    }
+    if(Object.keys(request).some(k=>!options.includes(k)))throw new Error('Unsupported local request option.');
+    if(request.title!==undefined&&(typeof request.title!=='string'||request.title.length>100))throw new Error('Invalid public task title.');
+    if(request.reasoningEffort!==undefined&&request.reasoningEffort!==LOCAL_EFFORT)throw new Error('Local reasoningEffort is fixed at xhigh.');
+    return {...request,backend,mode,feedback,maxToolCalls,files,reasoningEffort:LOCAL_EFFORT};
+  }
+  if(request.reasoningEffort!==undefined&&request.reasoningEffort!==REQUESTED_EFFORT)throw new Error('Harness reasoningEffort must be xhigh (native high).');
+  if(['reasoning_effort','effort','reasoning','thinking','provider','model','requestedEffort','modelSelection'].some(k=>Object.hasOwn(request,k)))throw new Error('Unsupported Harness model or effort override.');
+  return { ...request, backend, mode, feedback, maxToolCalls, files, reasoningEffort:REQUESTED_EFFORT };
 }
 
 function sensitivePath(path) {
@@ -64,6 +84,10 @@ export function publicManifest(files) {
   return files.map(({id,name,bytes,sha256}) => ({id,name,bytes,sha256}));
 }
 
+export function validateArtifactName(file){
+  if(typeof file!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(file)||/[. ]$/.test(file)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(file))throw Error('Use a safe flat artifact filename.');
+  if(!/\.(txt|md|json|patch|diff|py|js|mjs|cjs|ts|tsx|jsx|html|css|svg|yml|yaml|toml|csv|sql|rs|go|java|c|h|cpp|cs|sh|ps1)$/i.test(file))throw Error('Unsupported candidate artifact extension.');
+}
 export function createToolRuntime(policy, audit = () => {}) {
   if (!MODES.has(policy.mode) || !Array.isArray(policy.files) || !Number.isInteger(policy.maxToolCalls)) throw new Error('Invalid invocation policy.');
   const allowed = policy.mode === 'text' ? [] : TOOL_NAMES.slice(0, policy.mode === 'propose' ? 4 : 3);
@@ -109,8 +133,7 @@ export function createToolRuntime(policy, audit = () => {}) {
     if (name === 'helper_write_artifact') {
       const file = args.name;
       // Flat, portable names only; no traversal, alternate streams, devices, or executable launchers.
-      if (typeof file !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(file) || /[. ]$/.test(file) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(file)) throw new Error('Use a safe flat artifact filename.');
-      if (!/\.(txt|md|json|patch|diff|py|js|mjs|cjs|ts|tsx|jsx|html|css|svg|yml|yaml|toml|csv|sql|rs|go|java|c|h|cpp|cs|sh|ps1)$/i.test(file)) throw new Error('Unsupported candidate artifact extension.');
+      validateArtifactName(file);
       if (typeof args.content !== 'string' || args.content.includes('\0')) throw new Error('Artifact content must be text.');
       const bytes = Buffer.byteLength(args.content);
       if (artifacts.has(file)) throw new Error('Artifact name already used; choose a new revision filename.');

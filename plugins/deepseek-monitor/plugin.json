@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "deepseek-monitor",
-  "version": "1.4.1",
-  "description": "在 Codex 内实时查看本机 DeepSeek 与 GLM 辅助任务的公开回复、工具活动与状态。",
+  "version": "1.5.0",
+  "description": "在 Codex 内实时查看本机 DeepSeek、双路 Qwen 与 Gemini 辅助任务的公开回复、工具活动与状态。",
   "author": {
     "name": "DeepSeek Codex Companion"
   },
@@ -10,16 +10,16 @@
     "com.openai": {
       "hooks": "./hooks/hooks.json",
       "interface": {
-        "displayName": "DeepSeek + GLM Monitor",
-        "shortDescription": "实时查看 DeepSeek 与 GLM 协作",
-        "longDescription": "本地只读监看面板，展示 Harness/DeepSeek 与 ZCode/GLM 受控任务的回复、工具活动、候选文件和失败状态。",
+        "displayName": "DeepSeek + Qwen ×2 + Gemini Monitor",
+        "shortDescription": "实时查看 DeepSeek、双路 Qwen 与 Gemini 协作",
+        "longDescription": "本地只读面板，按 DeepSeek、本地 Qwen、Gemini 三组展示公开回复、活动、审核结果及采纳情况。Qwen 双路合并统计，保留 A、B 通道标识。历史 GLM 可单独筛选。",
         "developerName": "DeepSeek Codex Companion",
         "category": "Productivity",
         "capabilities": [
           "Interactive",
           "Read"
         ],
-        "defaultPrompt": "打开 DeepSeek 与 GLM 协作监看面板",
+        "defaultPrompt": "打开 DeepSeek、双路 Qwen 与 Gemini 协作监看面板",
         "composerIcon": "./assets/icon.svg",
         "logo": "./assets/icon.svg"
       }

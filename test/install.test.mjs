@@ -1,18 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,writeFile,mkdir,rm,rmdir,access,symlink,stat} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,mkdir,rm,access,symlink,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join,relative,resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {install,makeTaskHookCommands} from '../scripts/install.mjs';
-import {resolveRuntimePaths,resolveZCodePaths} from '../skills/deepseek-helper/scripts/runtime-paths.mjs';
+import {spawnSync} from 'node:child_process';
+import {registerTaskHooks} from '../scripts/register-task-hooks.mjs';
+import {resolveRuntimePaths} from '../skills/deepseek-helper/scripts/runtime-paths.mjs';
 
 const sourceHookPath=fileURLToPath(new URL('../plugins/deepseek-monitor/hooks/hooks.json',import.meta.url));
-const makeZCode=async root=>{
-  await mkdir(join(root,'resources','glm'),{recursive:true});
-  await writeFile(join(root,'ZCode.exe'),'TEST FIXTURE - NEVER EXECUTED');
-  await writeFile(join(root,'resources','glm','zcode.cjs'),'TEST FIXTURE - NEVER EXECUTED');
-};
 const withoutCommands=value=>{
   if(Array.isArray(value))return value.map(withoutCommands);
   if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).filter(([key])=>!['command','commandWindows'].includes(key)).map(([key,item])=>[key,withoutCommands(item)]));
@@ -27,6 +24,13 @@ test('installer resolves Node, preserves personal marketplace and refuses accide
     await mkdir(join(codexHome,'plugins'),{recursive:true});
     await writeFile(join(codexHome,'plugins','personal-marker'),'preserve');
     const result=await install({codexHome,dshHome,allowNonWindows:true});
+    const release=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
+    assert.equal(result.version,release.version);
+    assert.equal(result.geminiTarget,join(codexHome,'skills','gemini-reviewer'));
+    for(const name of ['SKILL.md','scripts/review.mjs','scripts/verify-result.mjs','scripts/review-stream.mjs']){
+      await access(join(result.geminiTarget,name));
+    }
+    await access(join(result.skillTarget,'scripts','qwen-runner.mjs'));
     const mcp=JSON.parse(await readFile(join(result.pluginTarget,'mcp.json'),'utf8'));
     assert.equal(mcp.mcpServers['deepseek-monitor'].command,process.execPath);
     assert.equal(mcp.mcpServers['deepseek-monitor'].env.CODEX_HOME,codexHome);
@@ -35,7 +39,10 @@ test('installer resolves Node, preserves personal marketplace and refuses accide
     assert.equal(await readFile(join(codexHome,'plugins','personal-marker'),'utf8'),'preserve');
     await assert.rejects(()=>install({codexHome,allowNonWindows:true}),/Already installed/);
     await writeFile(join(result.skillTarget,'local-note.txt'),'backup me');
+    await writeFile(join(result.geminiTarget,'local-note.txt'),'save reviewer');
     const update=await install({codexHome,overwrite:true,allowNonWindows:true});
+    assert.equal(await readFile(join(update.backupDirectory,'gemini-reviewer','local-note.txt'),'utf8'),'save reviewer');
+    await assert.rejects(()=>access(join(update.geminiTarget,'local-note.txt')),{code:'ENOENT'});
     assert.equal(await readFile(join(update.backupDirectory,'deepseek-helper','local-note.txt'),'utf8'),'backup me');
     assert.equal(JSON.parse(await readFile(join(update.skillTarget,'helper.config.json'),'utf8')).installation,dshHome);
   }finally{await rm(root,{recursive:true,force:true});}
@@ -46,54 +53,67 @@ test('invalid Harness path fails before installing any component',async()=>{
   try{
     const codexHome=join(root,'codex');
     await assert.rejects(()=>install({codexHome,dshHome:root,allowNonWindows:true}),/not found/);
+    await mkdir(join(root,'DeepSeek Harness.exe'));
+    await assert.rejects(()=>install({codexHome,dshHome:root,allowNonWindows:true}),/not found as a file/);
     await assert.rejects(()=>access(codexHome));
   }finally{await rm(root,{recursive:true,force:true});}
 });
 
-test('installer preserves both backend paths across partial updates and backs up prior local configuration',async()=>{
+test('upgrades preserve the Harness path and back up retired settings without requiring ZCode',async()=>{
   const root=await mkdtemp(join(tmpdir(),'deepseek-dual-install-'));
   try{
     const codexHome=join(root,'codex'),dshHome=join(root,'Harness'),otherDshHome=join(root,'Harness new');
-    const zcodeHome=join(root,'ZCode 用户'),otherZcodeHome=join(root,'ZCode new');
     for(const directory of [dshHome,otherDshHome]){await mkdir(directory);await writeFile(join(directory,'DeepSeek Harness.exe'),'TEST ONLY');}
-    for(const path of [zcodeHome,otherZcodeHome])await makeZCode(path);
-    const result=await install({codexHome,dshHome,zcodeHome,allowNonWindows:true});
+    const result=await install({codexHome,dshHome,allowNonWindows:true});
     const configPath=join(result.skillTarget,'helper.config.json');
-    assert.deepEqual(JSON.parse(await readFile(configPath,'utf8')),{installation:dshHome,zcodeInstallation:zcodeHome});
-    await writeFile(configPath,JSON.stringify({installation:dshHome,zcodeInstallation:zcodeHome,unknownField:'do not propagate'}));
-    const updateHarness=await install({codexHome,dshHome:otherDshHome,overwrite:true,allowNonWindows:true});
-    assert.deepEqual(JSON.parse(await readFile(configPath,'utf8')),{installation:otherDshHome,zcodeInstallation:zcodeHome});
-    assert.equal(JSON.parse(await readFile(join(updateHarness.backupDirectory,'deepseek-helper','helper.config.json'),'utf8')).installation,dshHome);
-    const updateZCode=await install({codexHome,zcodeHome:otherZcodeHome,overwrite:true,allowNonWindows:true});
-    assert.deepEqual(JSON.parse(await readFile(configPath,'utf8')),{installation:otherDshHome,zcodeInstallation:otherZcodeHome});
-    assert.equal(updateZCode.dshHome,otherDshHome);
-    assert.equal(updateZCode.zcodeInstallation,otherZcodeHome);
-    const updateNeither=await install({codexHome,overwrite:true,allowNonWindows:true});
-    assert.deepEqual(JSON.parse(await readFile(configPath,'utf8')),{installation:otherDshHome,zcodeInstallation:otherZcodeHome});
-    assert.ok(updateNeither.backupDirectory);
+    const legacy={installation:dshHome,zcodeInstallation:join(root,'ZCode removed'),unknownField:'do not propagate'};
+    await writeFile(configPath,JSON.stringify(legacy));
+    const migrated=await install({codexHome,overwrite:true,allowNonWindows:true});
+    assert.deepEqual(JSON.parse(await readFile(join(migrated.backupDirectory,'deepseek-helper','helper.config.json'),'utf8')),legacy);
+    assert.deepEqual(JSON.parse(await readFile(configPath,'utf8')),{installation:dshHome});
+    assert.equal(migrated.dshHome,dshHome);
+    assert.equal(Object.hasOwn(migrated,'zcodeInstallation'),false);
+    const update=await install({codexHome,dshHome:otherDshHome,overwrite:true,allowNonWindows:true});
+    assert.equal(update.dshHome,otherDshHome);
+    assert.deepEqual(JSON.parse(await readFile(configPath,'utf8')),{installation:otherDshHome});
+    assert.notEqual(migrated.backupDirectory,update.backupDirectory);
   }finally{
     assert.match(relative(resolve(tmpdir()),resolve(root)),/^deepseek-dual-install-[^\\/]+$/);
     await rm(root,{recursive:true,force:true});
   }
 });
 
-test('invalid ZCode root or non-file CLI components are rejected before installation',async()=>{
-  const root=await mkdtemp(join(tmpdir(),'deepseek-zcode-invalid-'));
+test('skipGemini works on new installs and leaves a separately installed reviewer untouched',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'deepseek-optional-review-'));
   try{
-    const codexHome=join(root,'codex');
-    for(const zcodeHome of ['relative',join(root,'missing'),root]){
-      await assert.rejects(()=>install({codexHome,zcodeHome,allowNonWindows:true}),/absolute|not found/);
-      await assert.rejects(()=>access(codexHome));
-    }
-    const zcodeHome=join(root,'ZCode');
-    await mkdir(join(zcodeHome,'ZCode.exe'),{recursive:true});
-    await assert.rejects(()=>install({codexHome,zcodeHome,allowNonWindows:true}),/ZCode\.exe.*file/);
-    await rmdir(join(zcodeHome,'ZCode.exe'));await writeFile(join(zcodeHome,'ZCode.exe'),'TEST ONLY');
-    await mkdir(join(zcodeHome,'resources','glm','zcode.cjs'),{recursive:true});
-    await assert.rejects(()=>install({codexHome,zcodeHome,allowNonWindows:true}),/zcode\.cjs.*file/);
-    await assert.rejects(()=>access(codexHome));
+    const codexHome=join(root,'codex'),reviewer=join(codexHome,'skills','gemini-reviewer');
+    const fresh=await install({codexHome,skipGemini:true,allowNonWindows:true});
+    assert.equal(fresh.geminiTarget,null);
+    await assert.rejects(()=>access(reviewer),{code:'ENOENT'});
+    await mkdir(reviewer);await writeFile(join(reviewer,'SKILL.md'),'Independent reviewer');
+    const updated=await install({codexHome,skipGemini:true,overwrite:true,allowNonWindows:true});
+    assert.equal(updated.geminiTarget,null);
+    assert.equal(await readFile(join(reviewer,'SKILL.md'),'utf8'),'Independent reviewer');
+    await assert.rejects(()=>access(join(updated.backupDirectory,'gemini-reviewer')),{code:'ENOENT'});
+    const enabled=await install({codexHome,overwrite:true,allowNonWindows:true});
+    assert.equal(await readFile(join(enabled.backupDirectory,'gemini-reviewer','SKILL.md'),'utf8'),'Independent reviewer');
+    await access(join(enabled.geminiTarget,'scripts','review.mjs'));
   }finally{
-    assert.match(relative(resolve(tmpdir()),resolve(root)),/^deepseek-zcode-invalid-[^\\/]+$/);
+    assert.match(relative(resolve(tmpdir()),resolve(root)),/^deepseek-optional-review-[^\\/]+$/);
+    await rm(root,{recursive:true,force:true});
+  }
+});
+
+test('a pre-existing independent reviewer blocks replacement without overwrite',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'deepseek-independent-review-'));
+  try{
+    const codexHome=join(root,'codex'),reviewer=join(codexHome,'skills','gemini-reviewer');
+    await mkdir(reviewer,{recursive:true});await writeFile(join(reviewer,'SKILL.md'),'Independent reviewer');
+    await assert.rejects(()=>install({codexHome,allowNonWindows:true}),/Already installed.*gemini-reviewer/);
+    assert.equal(await readFile(join(reviewer,'SKILL.md'),'utf8'),'Independent reviewer');
+    await assert.rejects(()=>access(join(codexHome,'plugins')),{code:'ENOENT'});
+  }finally{
+    assert.match(relative(resolve(tmpdir()),resolve(root)),/^deepseek-independent-review-[^\\/]+$/);
     await rm(root,{recursive:true,force:true});
   }
 });
@@ -119,20 +139,20 @@ test('empty or unknown-only saved helper paths fail update before touching insta
   }
 });
 
-test('ZCode migration discards unknown saved fields while preserving Harness, backup and unrelated application data',async()=>{
+test('retiring a ZCode-only configuration leaves an untouched backup and unrelated application data',async()=>{
   const root=await mkdtemp(join(tmpdir(),'deepseek-zcode-migration-'));
   try{
-    const codexHome=join(root,'codex'),dshHome=join(root,'Harness'),zcodeHome=join(root,'ZCode');
+    const codexHome=join(root,'codex');
     const oldApp=join(root,'UnrelatedApp'),oldExecutable=join(oldApp,'app.exe');
-    await mkdir(dshHome);await writeFile(join(dshHome,'DeepSeek Harness.exe'),'TEST ONLY');
-    await makeZCode(zcodeHome);await mkdir(oldApp);await writeFile(oldExecutable,'PRESERVE APPLICATION');
+    await mkdir(oldApp);await writeFile(oldExecutable,'PRESERVE APPLICATION');
     await writeFile(join(oldApp,'account-data'),'PRESERVE ACCOUNT DATA');
-    const installed=await install({codexHome,dshHome,allowNonWindows:true});
+    const installed=await install({codexHome,allowNonWindows:true});
     const configPath=join(installed.skillTarget,'helper.config.json');
-    const previous={installation:dshHome,unrelatedExecutable:oldExecutable,unknownField:'discard'};
+    const previous={zcodeInstallation:join(root,'ZCode removed'),unrelatedExecutable:oldExecutable,unknownField:'discard'};
     await writeFile(configPath,JSON.stringify(previous));
-    const migrated=await install({codexHome,zcodeHome,overwrite:true,allowNonWindows:true});
-    assert.deepEqual(JSON.parse(await readFile(configPath,'utf8')),{installation:dshHome,zcodeInstallation:zcodeHome});
+    const migrated=await install({codexHome,overwrite:true,allowNonWindows:true});
+    await assert.rejects(()=>access(configPath),{code:'ENOENT'});
+    assert.equal(migrated.dshHome,null);
     assert.deepEqual(JSON.parse(await readFile(join(migrated.backupDirectory,'deepseek-helper','helper.config.json'),'utf8')),previous);
     assert.equal(await readFile(oldExecutable,'utf8'),'PRESERVE APPLICATION');
     assert.equal(await readFile(join(oldApp,'account-data'),'utf8'),'PRESERVE ACCOUNT DATA');
@@ -143,17 +163,16 @@ test('ZCode migration discards unknown saved fields while preserving Harness, ba
   }
 });
 
-test('failed ZCode migration leaves installed files and saved paths untouched',async()=>{
+test('malformed current paths fail migration before changing installed files or taking backups',async()=>{
   const root=await mkdtemp(join(tmpdir(),'deepseek-zcode-failed-migration-'));
   try{
     const codexHome=join(root,'codex');
     const installed=await install({codexHome,allowNonWindows:true});
     const configPath=join(installed.skillTarget,'helper.config.json');
-    const saved=JSON.stringify({unknownExecutable:join(root,'prior-app.exe')});
-    await writeFile(configPath,saved);
     const marker=join(installed.pluginTarget,'mcp.json');await writeFile(marker,'PRESERVE INSTALLED PLUGIN');
-    for(const options of [{zcodeHome:root},{}]){
-      await assert.rejects(()=>install({codexHome,...options,overwrite:true,allowNonWindows:true}),/not found|helper\.config\.json/);
+    for(const saved of ['null','[]',JSON.stringify({installation:'relative',zcodeInstallation:root})]){
+      await writeFile(configPath,saved);
+      await assert.rejects(()=>install({codexHome,overwrite:true,allowNonWindows:true}),/helper\.config\.json/);
       assert.equal(await readFile(configPath,'utf8'),saved);
       assert.equal(await readFile(marker,'utf8'),'PRESERVE INSTALLED PLUGIN');
       await assert.rejects(()=>access(join(codexHome,'backups')));
@@ -167,18 +186,16 @@ test('failed ZCode migration leaves installed files and saved paths untouched',a
 test('an explicit backend path repairs empty saved config and resolves after installation',async()=>{
   const root=await mkdtemp(join(tmpdir(),'deepseek-config-repair-'));
   try{
-    const codexHome=join(root,'codex'),dshHome=join(root,'Harness'),zcodeHome=join(root,'ZCode');
+    const codexHome=join(root,'codex'),dshHome=join(root,'Harness');
     await mkdir(dshHome);await writeFile(join(dshHome,'DeepSeek Harness.exe'),'TEST ONLY');
-    await makeZCode(zcodeHome);
     const installed=await install({codexHome,allowNonWindows:true});
     const configPath=join(installed.skillTarget,'helper.config.json');
     await writeFile(configPath,'{}');
     await install({codexHome,dshHome,overwrite:true,allowNonWindows:true});
     assert.equal(resolveRuntimePaths({env:{},configPath}).installation,dshHome);
     await writeFile(configPath,JSON.stringify({unknownField:'discard'}));
-    await install({codexHome,zcodeHome,overwrite:true,allowNonWindows:true});
-    assert.equal(resolveZCodePaths({env:{},configPath}).installation,zcodeHome);
-    assert.deepEqual(JSON.parse(await readFile(configPath,'utf8')),{zcodeInstallation:zcodeHome});
+    await install({codexHome,dshHome,overwrite:true,allowNonWindows:true});
+    assert.deepEqual(JSON.parse(await readFile(configPath,'utf8')),{installation:dshHome});
   }finally{
     assert.match(relative(resolve(tmpdir()),resolve(root)),/^deepseek-config-repair-[^\\/]+$/);
     await rm(root,{recursive:true,force:true});
@@ -269,13 +286,13 @@ test('hook update backs up prior owned files and refreshes additional plugin fil
 test('overwrite removes retired adapters from owned components and marketplace while retaining config, backup and global data',async()=>{
   const root=await mkdtemp(join(tmpdir(),'deepseek-refresh-install-'));
   try{
-    const codexHome=join(root,'codex'),dshHome=join(root,'Harness'),zcodeHome=join(root,'ZCode');
-    await mkdir(dshHome);await writeFile(join(dshHome,'DeepSeek Harness.exe'),'TEST ONLY');await makeZCode(zcodeHome);
-    const installed=await install({codexHome,dshHome,zcodeHome,allowNonWindows:true});
+    const codexHome=join(root,'codex'),dshHome=join(root,'Harness');
+    await mkdir(dshHome);await writeFile(join(dshHome,'DeepSeek Harness.exe'),'TEST ONLY');
+    const installed=await install({codexHome,dshHome,allowNonWindows:true});
     const retiredSkill=join(installed.skillTarget,'scripts','retired-adapter.mjs');
     const retiredPlugin=join(installed.pluginTarget,'server','retired-adapter.mjs');
     const retiredMarketplace=join(installed.marketplaceRoot,'plugins','deepseek-monitor','server','retired-adapter.mjs');
-    const componentRoots=[installed.pluginTarget,installed.skillTarget,join(installed.marketplaceRoot,'plugins','deepseek-monitor')];
+    const componentRoots=[installed.pluginTarget,installed.skillTarget,installed.geminiTarget,join(installed.marketplaceRoot,'plugins','deepseek-monitor')];
     const rootIdentities=await Promise.all(componentRoots.map(async path=>{const info=await stat(path);return {ino:info.ino,dev:info.dev};}));
     for(const path of [retiredSkill,retiredPlugin,retiredMarketplace])await writeFile(path,'RETIRED FIXTURE - NEVER EXECUTED');
     const globalHook=join(codexHome,'hooks.json'),userData=join(codexHome,'deepseek-monitor','user-record.json');
@@ -287,7 +304,9 @@ test('overwrite removes retired adapters from owned components and marketplace w
     }
     for(const path of [retiredSkill,retiredPlugin,retiredMarketplace])await assert.rejects(()=>access(path));
     for(const path of [join(updated.backupDirectory,'deepseek-helper','scripts','retired-adapter.mjs'),join(updated.backupDirectory,'deepseek-monitor','server','retired-adapter.mjs')])assert.equal(await readFile(path,'utf8'),'RETIRED FIXTURE - NEVER EXECUTED');
-    assert.deepEqual(JSON.parse(await readFile(join(updated.skillTarget,'helper.config.json'),'utf8')),{installation:dshHome,zcodeInstallation:zcodeHome});
+    assert.equal(await readFile(join(updated.backupDirectory,'deepseek-companion-marketplace','plugins','deepseek-monitor','server','retired-adapter.mjs'),'utf8'),'RETIRED FIXTURE - NEVER EXECUTED');
+    await access(join(updated.backupDirectory,'deepseek-companion-marketplace','.agents','plugins','marketplace.json'));
+    assert.deepEqual(JSON.parse(await readFile(join(updated.skillTarget,'helper.config.json'),'utf8')),{installation:dshHome});
     assert.equal(await readFile(globalHook,'utf8'),'PRESERVE GLOBAL HOOK');assert.equal(await readFile(userData,'utf8'),'PRESERVE USER DATA');
     await access(join(updated.skillTarget,'scripts','delegate.mjs'));await access(join(updated.pluginTarget,'hooks','task-preflight.mjs'));
   }finally{
@@ -308,6 +327,56 @@ test('installer refuses replacement through a redirected component parent before
     await assert.rejects(()=>access(join(codexHome,'backups')));
   }finally{
     assert.match(relative(resolve(tmpdir()),resolve(root)),/^deepseek-redirected-install-[^\\/]+$/);
+    await rm(root,{recursive:true,force:true});
+  }
+});
+
+test('actual global task hooks use the installed helper and do not start the reviewer',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'deepseek-integrated-hook-'));
+  try{
+    const codexHome=join(root,'Codex 自定义 root');
+    const installed=await install({codexHome,allowNonWindows:true});
+    const expected=await readFile(join(installed.skillTarget,'SKILL.md'),'utf8');
+    const {scriptPath,hookConfigPath}=await registerTaskHooks({codexHome});
+    const config=JSON.parse(await readFile(hookConfigPath,'utf8'));
+    for(const [event,source] of [['UserPromptSubmit','submit'],['SessionStart','resume'],['SessionStart','compact'],['SessionStart','fork']]){
+      const [group]=config.hooks[event];
+      if(event==='SessionStart')assert.ok(new RegExp(group.matcher).test(source));
+      assert.match(group.hooks[0].statusMessage,/DeepSeek.*Qwen/);
+      assert.equal(group.hooks[0].command,makeTaskHookCommands(process.execPath,scriptPath).command);
+      const child=spawnSync(process.execPath,[scriptPath],{cwd:root,env:{...process.env,CODEX_HOME:codexHome,LOCALAPPDATA:root},
+        input:JSON.stringify({hook_event_name:event,source,prompt:'NEVER_ECHO_TASK_INPUT'}),encoding:'utf8',windowsHide:true,timeout:5000});
+      assert.equal(child.status,0,child.stderr);
+      const {hookSpecificOutput}=JSON.parse(child.stdout);
+      assert.equal(hookSpecificOutput.hookEventName,event);
+      assert.ok(hookSpecificOutput.additionalContext.endsWith(expected));
+      assert.ok(!child.stdout.includes('NEVER_ECHO_TASK_INPUT'));
+    }
+    await assert.rejects(()=>access(join(root,'agy')),{code:'ENOENT'});
+    await assert.rejects(()=>access(join(codexHome,'deepseek-monitor','runs')),{code:'ENOENT'});
+  }finally{
+    assert.match(relative(resolve(tmpdir()),resolve(root)),/^deepseek-integrated-hook-[^\\/]+$/);
+    await rm(root,{recursive:true,force:true});
+  }
+});
+
+test('the installer rejects source and destination overlap before any backup or refresh',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'deepseek-install-overlap-'));
+  try{
+    const checkout=join(root,'checkout');
+    for(const part of ['scripts/install.mjs','skills/deepseek-helper/scripts/runtime-paths.mjs']){
+      const path=join(checkout,part);
+      await mkdir(dirname(path),{recursive:true});
+      await writeFile(path,await readFile(new URL('../'+part,import.meta.url)));
+    }
+    const local=await import(pathToFileURL(join(checkout,'scripts','install.mjs')).href);
+    for(const codexHome of [checkout,join(checkout,'skills','deepseek-helper','sandbox')]){
+      await assert.rejects(()=>local.install({codexHome,allowNonWindows:true,overwrite:true}),/outside the source components/);
+      await assert.rejects(()=>access(join(codexHome,'backups')),{code:'ENOENT'});
+    }
+    await access(join(checkout,'skills','deepseek-helper','scripts','runtime-paths.mjs'));
+  }finally{
+    assert.match(relative(resolve(tmpdir()),resolve(root)),/^deepseek-install-overlap-[^\\/]+$/);
     await rm(root,{recursive:true,force:true});
   }
 });

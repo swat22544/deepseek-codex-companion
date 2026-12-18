@@ -56,26 +56,118 @@ function panel({bridge = false, ignoreAbort = false} = {}) {
 }
 const listResult = (runs = []) => ({structuredContent: {runs}});
 
+test('three group cards preserve lane counts, Qwen A/B search and GLM history',async()=>{
+  const p=panel();
+  const sources=['harness','qwen-a','qwen-b','gemini','zcode'];
+  const runs=sources.map(backend=>({id:backend,backend,title:'同名任务',status:'running'}));
+  runs.push({id:'extra',backend:'qwen-a',title:'同名任务',status:'completed'});
+  const read=async id=>{
+    p.requests.at(-1).resolve({runs});await flush();
+    assert.equal(p.requests.at(-1).url,'/api/runs/'+id);
+    p.requests.at(-1).resolve({run:runs.find(run=>run.id===id)});await flush();
+  };
+  await read('harness');
+  assert.equal(p.node('parallel-summary').textContent,'3 组 · 4 路进行中');
+  assert.equal((html.match(/class="backend-card"/g)||[]).length,3);
+  assert.equal((html.match(/class="filter"/g)||[]).length,5);
+  assert.doesNotMatch(html,/id="(card-zcode|(?:card|filter)-qwen-[ab])"/);
+  for(const group of ['harness','gemini'])assert.equal(p.node('active-'+group).textContent,'1 进行中');
+  assert.equal(p.node('active-qwen').textContent,'2 进行中');
+  assert.equal(p.node('total-qwen').textContent,'3 条记录');
+  assert.equal(p.node('lane-qwen-a').title,'Qwen A · 1 进行中 · 2 条记录');
+  assert.equal(p.node('lane-qwen-b').title,'Qwen B · 1 进行中 · 1 条记录');
+  p.node('card-qwen').emit('click');await read('qwen-a');
+  assert.equal(p.node('run-count').textContent,'3 / 6');
+  assert.equal(p.node('filter-qwen').attributes['aria-pressed'],'true');
+  assert.equal(p.node('task-backend').textContent,'Qwen A · 本地');
+  p.node('search').emit('input',{target:{value:'Qwen A'}});
+  assert.equal(p.node('run-count').textContent,'2 / 6');
+  p.node('search').emit('input',{target:{value:'Qwen B'}});await read('qwen-b');
+  assert.equal(p.node('run-count').textContent,'1 / 6');
+  assert.equal(p.node('task-backend').textContent,'Qwen B · 本地');
+  p.node('search').emit('input',{target:{value:''}});
+  p.node('backend-filters').emit('click',{target:{closest:()=>({dataset:{filter:'zcode'}})}});
+  await read('zcode');
+  assert.equal(p.node('filter-zcode').attributes['aria-pressed'],'true');
+  assert.equal(p.node('card-qwen').attributes['aria-pressed'],'false');
+  assert.equal(p.node('task-backend').textContent,'GLM · ZCode（历史）');
+  runs.forEach(run=>{if(run.backend!=='zcode')run.status='completed';});
+  p.poll();await read('zcode');
+  assert.equal(p.node('parallel-summary').textContent,'暂无进行中任务');
+  assert.equal(p.node('lane-qwen-a').dataset.busy,'false');
+  assert.equal(p.node('lane-qwen-b').textContent,'B 0');
+  for(const run of runs)if(run.backend.startsWith('qwen-'))run.status='running';
+  p.poll();await read('zcode');
+  assert.equal(p.node('parallel-summary').textContent,'1 组 · 2 路进行中');
+  assert.equal(p.node('active-qwen').textContent,'3 进行中');
+  assert.equal(p.node('lane-qwen-a').textContent,'A 2');
+  assert.equal(p.node('lane-qwen-b').dataset.busy,'true');
+  p.event('pagehide',{persisted:false});
+});
+
+test('Gemini summary, counts, Chinese and English search survive polling and switching to a legacy record',async()=>{
+  const p=panel();
+  const common={backend:'gemini',model:{model:'gemini-4-neon-xhigh',reasoningEffort:'xhigh'},modelSelectionVerified:true,mode:'review',title:'样例'};
+  const runs=[
+    {...common,id:'g',status:'completed',review:{round:0,verdict:'ISSUES',counts:{P0:0,P1:1},accepted:1,dismissed:0,inputTokens:1234,thinkingTokens:56}},
+    {...common,id:'r',status:'running',review:{round:1}},
+    {id:'h',title:'历史任务',status:'running'},
+    {id:'z',title:'任务',backend:'zcode',status:'running'}
+  ];
+  async function read(id){
+    p.requests.at(-1).resolve({runs}); await flush();
+    assert.equal(p.requests.at(-1).url,'/api/runs/'+id);
+    p.requests.at(-1).resolve({run:runs.find(run=>run.id===id)}); await flush();
+  }
+  await read('r');
+  assert.equal(p.node('parallel-summary').textContent,'2 组 · 2 路进行中');
+  assert.equal(p.node('active-gemini').textContent,'1 进行中');
+  assert.equal(p.node('total-gemini').textContent,'2 条记录');
+  assert.equal(p.node('review-verdict').textContent,'复审 1');
+  assert.equal(p.node('review-counts').textContent,'');
+  p.node('card-gemini').emit('click');
+  assert.equal(p.node('filter-gemini').attributes['aria-pressed'],'true');
+  p.node('status-filter').emit('change',{target:{value:'attention'}});
+  await read('g');
+  assert.equal(p.node('task-backend').textContent,'Gemini · Antigravity');
+  assert.equal(p.node('task-model').textContent,'Gemini 4 Neon · Extra');
+  assert.equal(p.node('review-verdict').textContent,'初审 · 发现问题');
+  assert.equal(p.node('review-counts').textContent,'P0 0 · P1 1');
+  assert.equal(p.node('review-decisions').textContent,'已采纳 1 · 未采纳 0');
+  assert.equal(p.node('review-usage').textContent,'Token · 输入 1,234 · 思考 56');
+  for(const term of ['Antigravity','GEMINI Neon XHIGH','独立审核 初审 发现问题','issues 已采纳']){
+    p.node('search').emit('input',{target:{value:term}});
+    assert.equal(p.node('run-count').textContent,'1 / 4');
+  }
+  p.node('search').emit('input',{target:{value:''}});
+  p.node('status-filter').emit('change',{target:{value:'all'}});
+  p.node('card-harness').emit('click'); await read('h');
+  assert.equal(p.node('review').hidden,true);
+  assert.equal(p.node('review-usage').textContent,'');
+  assert.equal(p.node('task-backend').textContent,'DeepSeek · Harness');
+  p.event('pagehide',{persisted:false});
+});
+
 test('backend cards, status and search filters retain only visible selections across polling', async () => {
   const p=panel();
   const runs=[
     {id:'h',title:'历史读取优化',backend:'harness',status:'running'},
-    {id:'z',title:'样式设计',backend:'zcode',status:'running'},
-    {id:'f',title:'失败回归',backend:'zcode',status:'failed'},
+    {id:'z',title:'样式设计',backend:'qwen-a',status:'running'},
+    {id:'f',title:'失败回归',backend:'qwen-a',status:'failed'},
     {id:'old',title:'旧任务',status:'completed'}
   ];
   p.requests[0].resolve({runs}); await flush();
   p.requests[1].resolve({run:runs[0]}); await flush();
-  assert.equal(p.node('parallel-summary').textContent,'两路均有任务进行中');
-  assert.equal(p.node('active-zcode').textContent,'1 进行中');
+  assert.equal(p.node('parallel-summary').textContent,'2 组 · 2 路进行中');
+  assert.equal(p.node('active-qwen').textContent,'1 进行中');
   assert.equal(p.node('total-harness').textContent,'2 条记录');
-  p.node('card-zcode').emit('click');
+  p.node('card-qwen').emit('click');
   p.requests[2].resolve({runs}); await flush();
   assert.equal(p.requests[3].url,'/api/runs/z');
   p.requests[3].resolve({run:runs[1]}); await flush();
   assert.equal(p.node('task-title').textContent,'样式设计');
   assert.equal(p.node('run-count').textContent,'2 / 4');
-  assert.equal(p.node('filter-zcode').attributes['aria-pressed'],'true');
+  assert.equal(p.node('filter-qwen').attributes['aria-pressed'],'true');
   p.node('status-filter').emit('change',{target:{value:'attention'}});
   p.requests[4].resolve({runs}); await flush();
   assert.equal(p.requests[5].url,'/api/runs/f');

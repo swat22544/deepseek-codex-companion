@@ -2,13 +2,15 @@ import {mkdir,writeFile,rename} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
+import {MODEL,REQUESTED_EFFORT} from './helper-policy.mjs';
 import {resolveCodexHome} from './runtime-paths.mjs';
 
-function safeTiming(value) {
+function safeTiming(value,local) {
   if(!value||typeof value!=='object'||Array.isArray(value))return null;
   const out={};
   for(const key of ['totalTimeoutMs','idleTimeoutMs','inputBytes','fileCount','snapshotBytes','totalElapsedMs','idleElapsedMs','totalRemainingMs','idleRemainingMs'])
     if(typeof value[key]==='number'&&Number.isFinite(value[key])&&value[key]>=0)out[key]=value[key];
+  if(local&&['reminder','hard'].includes(value.totalMode))out.totalMode=value.totalMode;
   if(['small','medium','large'].includes(value.taskSize))out.taskSize=value.taskSize;
   for(const key of ['sizeSource','totalSource','idleSource'])if(['auto','explicit'].includes(value[key]))out[key]=value[key];
   if(value.lastProgressKind===null||['start','model_start','model_output','tool_start','tool_completed','final'].includes(value.lastProgressKind))out.lastProgressKind=value.lastProgressKind;
@@ -44,12 +46,16 @@ export async function createMonitor(request, {directory,io={},sleep=delay,heartb
   const title=String(request?.title??request?.instruction??'DeepSeek task').split(/[\n。]/,1)[0].replace(/\s+/g,' ').slice(0,100);
   // Backend is a display discriminator, never an installation path or config.
   const backend=request?.backend===undefined?'harness':request.backend;
-  if(!['harness','zcode'].includes(backend))throw new Error('Unsupported monitor backend');
-  const backendLabel=backend==='zcode'?'ZCode':'Harness';
-  const model=backend==='zcode'?'GLM-5.3-Flash':'deepseek-flash';
-  const modelLabel=backend==='zcode'?'GLM-5.3-Flash':'DeepSeek-V4.1-Flash-1017';
-  const reasoningEffort=backend==='zcode'?'high':'max',effortLabel=backend==='zcode'?'High':'Max';
+  if(!['harness','zcode','qwen-a','qwen-b'].includes(backend))throw new Error('Unsupported monitor backend');
+  const local=backend==='qwen-a'||backend==='qwen-b';
+  const backendLabel=local?(backend==='qwen-a'?'Qwen A':'Qwen B'):backend==='zcode'?'ZCode':'Harness';
+  const model=local?'qwen3.8-27b':backend==='zcode'?'GLM-5.3-Flash':'deepseek-flash';
+  const modelLabel=local?'Qwen3.8-27B':backend==='zcode'?'GLM-5.3-Flash':'DeepSeek-V4.1-Flash-1214';
+  if(backend!=='zcode'&&request?.reasoningEffort!==undefined&&request.reasoningEffort!==REQUESTED_EFFORT)throw new Error('Expected xhigh reasoningEffort');
+  const reasoningEffort=local?REQUESTED_EFFORT:backend==='zcode'?'high':MODEL.reasoningEffort;
+  const effortLabel=local?'XHigh':backend==='zcode'?'High':'XHigh → High';
   const state={version:1,id,title,backend,taskType:request?.taskType,mode:request?.mode??'text',status:'preparing',startedAt:new Date(start).toISOString(),updatedAt:new Date(start).toISOString(),elapsedMs:0,model:{model,reasoningEffort},policyActive:false,modelSelectionVerified:false,reply:'',draft:'',events:[],artifacts:[],error:null,errorDetails:null,errorEvidence:[],diagnosticRecovery:null,timing:null,timeout:null,done:false};
+  if(backend==='harness')Object.assign(state.model,{release:'1214',requestedEffort:REQUESTED_EFFORT});
   const fileIO={mkdir,writeFile,rename,...io};
   const retryDelays=[40,120,300];
   const transientCodes=new Set(['EACCES','EPERM','EBUSY','EMFILE','ENFILE','EINTR','ETXTBSY','ENOENT']);
@@ -61,9 +67,16 @@ export async function createMonitor(request, {directory,io={},sleep=delay,heartb
   function activity(kind,label,fields={}) {if(finished)return;state.events.push({seq:++seq,at:new Date().toISOString(),kind,label,...fields});if(state.events.length>400)state.events.shift();dirty=true;}
   function timing(value) {
     if(finished)return;
-    const next=safeTiming(value);if(!next)return;
+    const next=safeTiming(value,local);if(!next)return;
     const first=state.timing===null;state.timing=next;dirty=true;
     if(first)activity('budget','任务时间预算已分配');
+  }
+  function generation(value){
+    if(!local||finished||!value||!Number.isSafeInteger(value.maxTokens)||value.maxTokens<=0)return;
+    const g={maxTokens:value.maxTokens};
+    for(const k of ['promptTokens','completionTokens'])if(Number.isSafeInteger(value[k])&&value[k]>=0)g[k]=value[k];
+    if(['stop','length'].includes(value.finish))g.finish=value.finish;
+    state.generation=g;dirty=true;
   }
   async function writeSnapshot(snapshot) {
     // Only the rename replaces the last valid record. A failed write or rename
@@ -111,7 +124,7 @@ export async function createMonitor(request, {directory,io={},sleep=delay,heartb
   timer=heartbeat.setInterval(()=>{if(finished)return;dirty=true;return flush();},750);timer.unref?.();
   return {
     id,path,
-    activity,timing,
+    activity,timing,generation,
     harness(event){
       if(finished)return;
       if(event.type==='session'){state.status='running';activity('session',`${modelLabel} 已启动 · ${backendLabel}`);}
@@ -124,7 +137,7 @@ export async function createMonitor(request, {directory,io={},sleep=delay,heartb
     control(data){
       if(finished)return;
       if(data.event==='active'){state.policyActive=true;activity('policy','调用权限已确认');}
-      if(data.event==='model'){state.modelSelectionVerified=true;activity('model',`${modelLabel} / ${effortLabel} 已确认 · ${backendLabel}`);}
+      if(data.event==='model'){state.modelSelectionVerified=true;activity('model',local?`${modelLabel} 已核对 · ${backendLabel} · 请求 ${effortLabel}`:`${modelLabel} / ${effortLabel} 已确认 · ${backendLabel}`);}
       if(data.event==='reply_stream'&&!finalSeen){
         if(data.type==='start'){attempt=data.attemptId;blocks=new Map();state.draft='';activity('response','正在生成回复');}
         if(data.type==='text_delta'&&data.attemptId===attempt&&typeof data.text==='string'){
@@ -142,9 +155,12 @@ export async function createMonitor(request, {directory,io={},sleep=delay,heartb
       if(finishPromise)return finishPromise;
       heartbeat.clearInterval(timer);state.done=true;state.status=result.ok?'completed':'failed';state.error=typeof result.error==='string'?result.error:null;
       state.errorDetails=safeErrorDetails(result.errorDetails);state.errorEvidence=safeErrorEvidence(result.errorEvidence);state.diagnosticRecovery=safeDiagnosticRecovery(result.diagnosticRecovery);
-      timing(result.timing);state.timeout=safeTimeout(result.timeout);
+      timing(result.timing);generation(result.generation);state.timeout=safeTimeout(result.timeout);
       state.policyActive=!!result.policyActive;state.modelSelectionVerified=!!result.modelSelectionVerified;
-      if(typeof result.final?.text==='string')state.reply=result.final.text.slice(0,cap);
+      if(typeof result.final?.text==='string'){
+        state.reply=result.final.text.slice(0,cap);
+        if(local&&result.final.text.length>cap)activity('progress','面板仅显示公开回复前段，完整答复保留在结果文件中');
+      }
       state.draft='';state.artifacts=(result.artifacts??[]).map(({name,bytes,sha256})=>({name,bytes,sha256}));
       activity('finish',result.ok?'回复完成，待主代理复核':state.timeout?.kind==='total'?'已达到总任务时限':state.timeout?.kind==='idle'?'已达到无进展时限':'调用未完成');finished=true;dirty=true;
       finishPromise=(async()=>{

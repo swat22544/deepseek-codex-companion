@@ -39,6 +39,58 @@ test('active task displays separate budgets and measured idle duration',()=>{
 test('legacy records retain elapsed time without showing invented budgets',()=>{
  const p=render(base());assert.equal(p.node('task-timing').hidden,true);assert.equal(p.node('task-budgets').textContent,'');assert.equal(p.node('task-elapsed').textContent,'01:00');
 });
+test('Qwen A and B use reminders while the idle watchdog remains a real timeout',()=>{
+ for(const backend of ['qwen-a','qwen-b']){
+  const timing={taskSize:'small',totalMode:'reminder',totalSource:'auto',totalTimeoutMs:900000,idleTimeoutMs:180000,totalElapsedMs:60000,idleElapsedMs:1000};
+  const run={...base(),backend,timing,generation:{maxTokens:262144}};
+  const p=render(run);
+  assert.match(p.node('task-budgets').textContent,/15 分钟仅提醒.*无进展阈值 3 分钟/);
+  assert.match(p.node('task-progress').textContent,/距提醒约/);
+  assert.equal(p.node('task-generation').textContent,'Token · 请求上限 262,144');
+  for(const elapsed of [900000,7200000]){
+   run.timing.totalElapsedMs=elapsed;p.updateElapsed();
+   assert.match(p.node('task-progress').textContent,/已到提醒时间，继续等待/);
+   assert.doesNotMatch(p.node('task-progress').textContent,/剩余|超时|总预算/);
+   assert.equal(p.node('run-error').hidden,true);
+   assert.equal(p.node('task-status').textContent,'进行中');
+  }
+  p.state.run={...run,status:'failed',timeout:{kind:'idle',limitMs:180000}};p.renderDetail();
+  assert.equal(p.node('task-status').textContent,'无进展超时');
+  assert.match(p.node('run-error').textContent,/长时间未收到有效进展（3 分钟）/);
+  assert.doesNotMatch(p.node('task-progress').textContent,/继续等待/);
+  p.state.run=base();p.renderDetail();
+  assert.equal(p.node('task-generation').hidden,true);
+  assert.equal(p.node('task-generation').textContent,'');
+ }
+});
+test('legacy Qwen, fixed timeouts and other backends keep hard budgets',()=>{
+ for(const [backend,totalMode] of [['qwen-a',undefined],['qwen-b','hard'],['harness','reminder'],['zcode','reminder'],['gemini','reminder']]){
+  const run={...base(),backend,timing:{totalMode,totalSource:'explicit',totalTimeoutMs:300000}};
+  const p=render(run);
+  assert.equal(p.node('task-budgets').textContent,'总预算 5 分钟（指定）');
+  assert.match(p.node('task-progress').textContent,/总预算剩余约/);
+  p.state.run={...run,status:'failed',timeout:{kind:'total',limitMs:300000}};p.renderDetail();
+  assert.equal(p.node('task-status').textContent,'总时限已到');
+ }
+});
+test('local token usage and request ceiling stay distinct from length or time limits',()=>{
+ const run={...base(),backend:'qwen-b',status:'failed',error:'PRIVATE',generation:{maxTokens:262144,finish:'length'}};
+ for(const completionTokens of [undefined,0,259000,262144]){
+  const p=render({...run,generation:{...run.generation,completionTokens,promptTokens:925}});
+  assert.equal(p.node('task-timing').hidden,false);
+  assert.equal(p.node('task-status').textContent,'输出已截断');
+  assert.match(p.node('task-generation').textContent,/输入 925.*请求上限 262,144/);
+  assert.equal(p.node('task-generation').textContent.includes('已生成'),completionTokens!==undefined);
+  const error=p.node('run-error').textContent;
+  assert.match(error,completionTokens===262144?/达到请求上限/:/长度限制.*剩余上下文/);
+  assert.doesNotMatch(error,/超时|PRIVATE/);
+ }
+ const success=render({...base(),backend:'qwen-a',status:'completed',generation:{maxTokens:262144,promptTokens:880,completionTokens:32768,finish:'stop'}});
+ assert.equal(success.node('run-error').hidden,true);
+ assert.equal(success.node('task-generation').textContent,'Token · 输入 880 · 已生成 32,768 · 请求上限 262,144');
+ for(const backend of ['harness','gemini','zcode'])assert.equal(render({...run,backend}).node('task-generation').hidden,true);
+ for(const maxTokens of [null,0,-1,'PRIVATE',[],{},Infinity,1.5])assert.equal(render({...run,generation:{maxTokens}}).node('task-generation').hidden,true);
+});
 test('invalid timing values remain hidden and never render NaN or objects',()=>{
  const p=render({...base(),timing:{totalTimeoutMs:Infinity,idleTimeoutMs:-1,totalElapsedMs:'oops',idleElapsedMs:{},taskSize:'<script>'}});
  assert.equal(p.node('task-timing').hidden,true);assert.equal(p.node('task-elapsed').textContent,'01:00');
@@ -74,8 +126,56 @@ test('connection labels refer to monitoring, not model progress',()=>{
 test('backend detail uses explicit fixed labels and legacy Harness fallback',()=>{
  for(const backend of [undefined,'harness','zcode']){
   const p=render({...base(),backend,model:{model:backend==='zcode'?'GLM-5.3-Flash':'deepseek-flash',reasoningEffort:backend==='zcode'?'high':'max'}});
-  assert.equal(p.node('task-backend').textContent,backend==='zcode'?'GLM · ZCode':'DeepSeek · Harness');
+  assert.equal(p.node('task-backend').textContent,backend==='zcode'?'GLM · ZCode（历史）':'DeepSeek · Harness');
   assert.equal(p.node('task-model').textContent,backend==='zcode'?'GLM-5.3-Flash · High':'DeepSeek-V4.1-Flash · Max');
+ }
+});
+
+test('only explicit DeepSeek releases appear in detail and search',()=>{
+ const model={model:'deepseek-flash',reasoningEffort:'max'};
+ const runs=[undefined,'1017','1214'].map(release=>({...base(),id:release||'legacy',backend:'harness',model:{...model,release}}));
+ for(const run of runs){
+  const p=render(run);
+  const display=run.model.release?'-'+run.model.release:'';
+  assert.equal(p.node('task-model').textContent,'DeepSeek-V4.1-Flash'+display+' · Max');
+  p.state.runs=runs;p.state.query='1214';p.renderList();
+  assert.equal(p.node('run-count').textContent,'1 / 3');
+ }
+});
+
+test('DeepSeek distinguishes XHigh → High from legacy Max in detail and search',()=>{
+ const model={model:'deepseek-flash',release:'1214',reasoningEffort:'high',requestedEffort:'xhigh'};
+ const run={...base(),id:'new',backend:'harness',model,modelSelectionVerified:true};
+ const p=render(run);
+ assert.equal(p.node('task-model').textContent,'DeepSeek-V4.1-Flash-1214 · XHigh → High');
+ p.state.runs=[run,{...run,id:'old',model:{model:'deepseek-flash',release:'1214',reasoningEffort:'max'}}];
+ for(const term of ['xhigh','max']){p.state.query=term;p.renderList();assert.equal(p.node('run-count').textContent,'1 / 2');}
+ for(const bad of [{requestedEffort:'PRIVATE'},{requestedEffort:undefined},{reasoningEffort:'max'}]){
+  const view=render({...run,model:{...model,...bad}});
+  assert.equal(view.node('task-model').textContent,'等待模型信息 · —');
+  assert.equal(view.node('verification').textContent,'等待调用核验');
+ }
+});
+
+test('Qwen lane, requested effort and model identity stay distinct',()=>{
+ for(const backend of ['qwen-a','qwen-b'])for(const reasoningEffort of ['medium','xhigh']){
+  const run={...base(),backend,model:{model:'qwen3.8-27b',reasoningEffort},modelSelectionVerified:true};
+  const p=render(run);
+  assert.equal(p.node('task-model').textContent,'Qwen3.8-27B · 请求 '+(reasoningEffort==='medium'?'Medium':'XHigh'));
+  assert.equal(p.node('task-backend').textContent,backend==='qwen-a'?'Qwen A · 本地':'Qwen B · 本地');
+  assert.equal(p.node('verification').textContent,'模型名称已核对');
+  p.state.runs=[run,{...base(),backend:'zcode',id:'old'}];
+  p.state.query=backend+' 千问 '+reasoningEffort;p.renderList();
+  assert.equal(p.node('run-count').textContent,'1 / 2');
+ }
+ for(const [backend,model] of [
+  ['qwen-a',{model:'qwen3.8-27b',reasoningEffort:'high'}],
+  ['qwen-b',{model:'GLM-5.3-Flash',reasoningEffort:'high'}],
+  ['harness',{model:'deepseek-flash',reasoningEffort:'max',release:'PRIVATE'}]
+ ]){
+  const p=render({...base(),backend,model,modelSelectionVerified:true});
+  assert.equal(p.node('task-model').textContent,'等待模型信息 · —');
+  assert.equal(p.node('verification').textContent,'等待调用核验');
  }
 });
 
@@ -95,7 +195,7 @@ test('backend list source distinguishes same-title tasks and can be searched',()
  assert.equal(buttons().length,2);
  assert.match(buttons()[0].title,/Harness/);assert.match(buttons()[1].title,/ZCode/);
  assert.equal(buttons()[0].children[1].children[1].children[0].textContent,'DeepSeek');
- assert.equal(buttons()[1].children[1].children[1].children[0].textContent,'GLM');
+ assert.equal(buttons()[1].children[1].children[1].children[0].textContent,'GLM 历史');
  assert.equal(buttons()[0].children[1].children[1].children[1].textContent,'进行中');
  assert.equal(buttons()[1].children[1].children[1].children[1].textContent,'进行中');
  p.state.query='zcode';p.renderList();

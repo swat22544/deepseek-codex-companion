@@ -158,7 +158,7 @@ export async function main(){
   const args=process.argv.slice(2),options={};
   for(let index=0;index<args.length;index++){
     if(args[index]==='--help'){
-      console.log('node scripts/register-task-hooks.mjs [--codex-home PATH] [--remove]\nExplicitly register or remove only DeepSeek task preflight handlers in CODEX_HOME/hooks.json; preserve other hooks and back up changes.\nReview the registered hooks in Codex /hooks. Native hook trust is still required; this command does not edit trust, AGENTS.md or config.toml, or call a model.');
+      console.log('node scripts/register-task-hooks.mjs [--codex-home PATH] [--remove]\nExplicitly register or remove only DeepSeek and Qwen task preflight handlers in CODEX_HOME/hooks.json; preserve other hooks and back up changes.\nReview the registered hooks in Codex /hooks. Native hook trust is still required; this command does not edit trust, AGENTS.md or config.toml, or call a model.');
       return;
     }
     if(args[index]==='--remove')options.remove=true;

@@ -1,3 +1,4 @@
+import {matchesQwenEndpoint} from './qwen-route.mjs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -6,7 +7,7 @@ import { hasDuplicateJsonItems } from './canonical-json.mjs';
 
 // This module only checks saved evidence. It never loads the runner or monitor,
 // invokes a model, reads candidate files, applies edits, or executes candidates.
-const MODEL = Object.freeze({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'max' });
+const MODEL = Object.freeze({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'high', requestedEffort: 'xhigh' });
 const ZCODE_MODEL = Object.freeze({ provider: 'zai-standard-api', model: 'GLM-5.3-Flash', reasoningEffort: 'high' });
 const TYPES = new Set(['array', 'object', 'string', 'number', 'integer', 'boolean', 'null']);
 const CONTRACT_KEYS = new Set(['format', 'type', 'requiredKeys', 'allowedKeys', 'uniqueItems', 'expected']);
@@ -84,8 +85,32 @@ export function verifyResult(input, contract) {
   if (!record(result)) add('result_shape', '$', 'Result must be a JSON object, or an evaluation envelope containing a result object.');
   else {
     const backend=owns(result,'backend')?result.backend:'harness';
-    if(!['harness','zcode'].includes(backend))add('backend_unsupported','backend','Backend must be harness or zcode; omitted legacy results use harness.');
-    const expectedModel=backend==='zcode'?ZCODE_MODEL:MODEL;
+    const local=backend==='qwen-a'||backend==='qwen-b';
+    if(!local&&!['harness','zcode'].includes(backend))add('backend_unsupported','backend','Unsupported backend.');
+    const expectedModel=local?{provider:'ninfer-v100',model:'qwen3.8-27b',reasoningEffort:'xhigh'}:backend==='zcode'?ZCODE_MODEL:MODEL;
+    if(local){
+      const e=result.localEvidence;
+      if(result.runtimeEvidenceVerified!==true||e?.lane!==backend||e.model!==expectedModel.model||
+        !matchesQwenEndpoint(e.endpoint)||e.requestedEffort!==expectedModel.reasoningEffort||
+        result.modelSelection?.reasoningEffort!==e.requestedEffort||e.finish!=='stop'||e.done!==true||
+        ![e.events,e.pieces,e.first,e.last].every(v=>Number.isSafeInteger(v)&&v>0)||e.first>e.last||e.pieces>e.events||
+        result.modelRequests!==1)add('local_evidence_invalid','localEvidence','Inconsistent V100 route, effort or stream completion evidence.');
+      // Preserve legacy evidence. New records must agree on the request,
+      // finish reason and reported usage. Length termination is never success.
+      if(result.generation!==undefined||e?.maxTokens!==undefined||result.timing?.totalMode!==undefined){
+        const g=result.generation;
+        if(!record(g)||g.finish!=='stop'||g.maxTokens!==262144||e?.maxTokens!==g.maxTokens||
+           g.completionTokens!==result.usage?.completion_tokens||g.promptTokens!==result.usage?.prompt_tokens||
+           [g.promptTokens,g.completionTokens].some(v=>v!==undefined&&(!Number.isSafeInteger(v)||v<0||v>g.maxTokens)))
+          add('generation_mismatch','generation','Expected matching local token budget and complete result.');
+      }
+      const n=result.artifacts?.length;
+      if(!['text','inspect','propose'].includes(result.mode)||!Array.isArray(result.artifacts)||
+        (result.mode==='propose'?!(n>0&&n<=3):n!==0)||result.toolCalls?.length!==n||
+        !Array.isArray(result.toolCalls)||result.toolCalls.some(c=>c?.tool!=='helper_write_artifact')||
+        !Array.isArray(result.toolResults)||result.toolResults.some(c=>c?.status!=='completed'))
+          add('local_mode_invalid','mode','Unexpected local tools or incomplete proposal.');
+    }
     if(backend==='zcode'&&result.runtimeEvidenceVerified!==true)add('runtime_evidence_unverified','runtimeEvidenceVerified','Backend model and permission evidence must explicitly be verified at runtime.');
     if (result.ok !== true) add('runner_not_ok', 'ok', 'Runner must explicitly report ok: true.');
     if (result.policyActive !== true) add('guard_unverified', 'policyActive', 'Supervisor guard activation is not confirmed.');

@@ -1,16 +1,33 @@
-import {cp,mkdir,readFile,writeFile,access,stat,lstat,rm,readdir,unlink} from 'node:fs/promises';
+import {cp,mkdir,mkdtemp,readFile,writeFile,access,stat,lstat,rm,readdir,unlink} from 'node:fs/promises';
 import {homedir} from 'node:os';
-import {join,resolve,dirname,isAbsolute,relative} from 'node:path';
+import {join,resolve,dirname,isAbsolute,relative,basename,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {validateConfiguredPaths} from '../skills/deepseek-helper/scripts/runtime-paths.mjs';
 
 const repository=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const json=async path=>JSON.parse((await readFile(path,'utf8')).replace(/^\uFEFF/,''));
 const exists=async path=>{try{await access(path);return true;}catch{return false;}};
-const ownedComponentPaths=new Set(['plugins/deepseek-monitor','skills/deepseek-helper','deepseek-companion-marketplace/plugins/deepseek-monitor']);
+const plugin='plugins/deepseek-monitor',helper='skills/deepseek-helper',reviewer='skills/gemini-reviewer';
+const marketplaceCopy='deepseek-companion-marketplace/plugins/deepseek-monitor';
+const ownedComponentPaths=new Set([plugin,helper,reviewer,marketplaceCopy]);
+const privateNames=new Set(['helper.config.json','runtime.json','server.json','service-config.json','watchdog-status.json','policy.json','invocation.patch.yml','work','artifacts','runs','node_modules']);
+// Local runtime state in a development checkout must not ride along during install.
+function shippedFile(path){
+  const name=basename(path).toLowerCase();
+  return !privateNames.has(name)&&!/^\.env(?:\.|$)|\.(?:tmp|log)$/.test(name);
+}
+
+function includesPath(parent,child){
+  const path=relative(parent,child);
+  return !isAbsolute(path)&&path!=='..'&&!path.startsWith('..'+sep);
+}
 
 async function checkedOwnedComponent(codexHome,component){
   if(!ownedComponentPaths.has(component))throw new Error('Refusing an unknown installation component path.');
+  return checkedDirectory(codexHome,component);
+}
+
+async function checkedDirectory(codexHome,component){
   const root=resolve(codexHome),target=resolve(root,...component.split('/'));
   if(!isAbsolute(root)||relative(root,target).replaceAll('\\','/')!==component)throw new Error('Installation component escaped its selected CODEX_HOME.');
   // Do not replace through a junction/symlink at the owned path or any of its
@@ -76,48 +93,62 @@ function configureTaskHookCommands(config){
   return config;
 }
 
-export async function install({codexHome=process.env.CODEX_HOME||join(homedir(),'.codex'),dshHome,zcodeHome,overwrite=false,allowNonWindows=false}={}){
+export async function install({codexHome=process.env.CODEX_HOME||join(homedir(),'.codex'),dshHome,skipGemini=false,overwrite=false,allowNonWindows=false}={}){
   if(process.platform!=='win32'&&!allowNonWindows)throw new Error('The current DeepSeek Harness adapter supports Windows only.');
+  if(typeof codexHome!=='string'||!codexHome.trim())throw new Error('CODEX_HOME must be a nonempty path.');
+  if(typeof skipGemini!=='boolean'||typeof overwrite!=='boolean')throw new Error('Installation flags must be boolean.');
   codexHome=resolve(codexHome);
-  if(!isAbsolute(codexHome))throw new Error('CODEX_HOME must be absolute');
-  if(dshHome){dshHome=resolve(dshHome);if(!await exists(join(dshHome,'DeepSeek Harness.exe')))throw new Error('DeepSeek Harness.exe was not found in --dsh-home.');}
-  const pluginTarget=await checkedOwnedComponent(codexHome,'plugins/deepseek-monitor'),skillTarget=await checkedOwnedComponent(codexHome,'skills/deepseek-helper');
+  if(dshHome!==undefined){
+    if(typeof dshHome!=='string'||!dshHome.trim())throw new Error('--dsh-home must be an installation path.');
+    dshHome=resolve(dshHome);
+    const executable=await stat(join(dshHome,'DeepSeek Harness.exe')).catch(()=>null);
+    if(!executable?.isFile())throw new Error('DeepSeek Harness.exe was not found as a file in --dsh-home.');
+  }
+  const components=[plugin,helper,...(skipGemini?[]:[reviewer])];
+  const targets=new Map();
+  for(const component of components){
+    const target=await checkedOwnedComponent(codexHome,component);
+    targets.set(component,target);
+  }
+  const pluginTarget=targets.get(plugin),skillTarget=targets.get(helper),geminiTarget=targets.get(reviewer)??null;
   const installedMarketplace=join(codexHome,'deepseek-companion-marketplace');
-  const marketplacePlugin=await checkedOwnedComponent(codexHome,'deepseek-companion-marketplace/plugins/deepseek-monitor');
+  const marketplacePlugin=await checkedOwnedComponent(codexHome,marketplaceCopy);
+  const marketplaceIndex=join(await checkedDirectory(codexHome,'deepseek-companion-marketplace/.agents/plugins'),'marketplace.json');
   const hookConfigPath=join(pluginTarget,'hooks','hooks.json'),hookRuntimePath=join(pluginTarget,'hooks','runtime.json');
-  const targets=[pluginTarget,skillTarget];
-  for(const target of targets)if(await exists(target)&&!overwrite)throw new Error('Already installed: '+target+'. Use --overwrite to back up and replace this component.');
+  const managed=new Map([...targets,[marketplaceCopy,marketplacePlugin]]);
+  // Never refresh the checkout itself or copy its component into itself.
+  for(const target of managed.values()){
+    if(includesPath(target,repository)||components.some(name=>includesPath(join(repository,name),target))){
+      throw new Error('Choose an installation root outside the source components.');
+    }
+  }
+  const previousTargets=[];
+  for(const [name,target] of managed)if(await exists(target)){
+    if(!overwrite)throw new Error('Already installed: '+target+'. Use --overwrite to back up and replace this component.');
+    previousTargets.push([name,target]);
+  }
   const localConfigPath=join(skillTarget,'helper.config.json'),localConfig={};
-  const hadLocalConfig=await exists(localConfigPath);
-  if(hadLocalConfig){
+  const configEntry=await lstat(localConfigPath).catch(error=>{if(error.code!=='ENOENT')throw error;});
+  if(configEntry){
+    if(!configEntry.isFile()||configEntry.isSymbolicLink())throw new Error('Installed helper.config.json must be a regular file.');
     const previous=await json(localConfigPath);
     if(!previous||typeof previous!=='object'||Array.isArray(previous))throw new Error('Installed helper.config.json must contain an object.');
-    // Preserve only current application locations. Unknown saved fields do not
-    // select files or account data and are not propagated to the new config.
-    for(const key of ['installation','zcodeInstallation'])if(Object.hasOwn(previous,key)){
-      if((key==='installation'&&dshHome)||(key==='zcodeInstallation'&&zcodeHome!==undefined))continue;
-      if(typeof previous[key]!=='string'||!isAbsolute(previous[key]))throw new Error('Installed helper.config.json must contain absolute application paths.');
-      localConfig[key]=previous[key];
-    }
+    // Retired paths remain in the backup only. Even an old ZCode-only
+    // installation can migrate without installing or locating that application.
+    if(!dshHome&&Object.hasOwn(previous,'installation'))localConfig.installation=previous.installation;
+    else if(!dshHome&&!Object.hasOwn(previous,'zcodeInstallation'))throw new Error('Installed helper.config.json must contain an absolute installation path.');
   }
   if(dshHome)localConfig.installation=dshHome;
-  if(zcodeHome!==undefined){
-    if(typeof zcodeHome!=='string'||!isAbsolute(zcodeHome))throw new Error('--zcode-home must be an absolute installation path.');
-    localConfig.zcodeInstallation=resolve(zcodeHome);
-  }
-  // A previous empty/unknown-only object otherwise survives a successful
-  // update unchanged, only to fail on the next delegation. Reject before any
-  // backup/copy; explicitly supplied backend paths can repair that shape.
-  if(hadLocalConfig||Object.keys(localConfig).length)validateConfiguredPaths(localConfig);
-  if(localConfig.zcodeInstallation){
-    for(const parts of [['ZCode.exe'],['resources','glm','zcode.cjs']]){
-      const entryStat=await stat(join(localConfig.zcodeInstallation,...parts)).catch(()=>null);
-      if(!entryStat?.isFile())throw new Error(parts.join('/')+' was not found as a file in --zcode-home or the installed ZCode path.');
-    }
-  }
+  if(Object.hasOwn(localConfig,'installation'))validateConfiguredPaths(localConfig);
   // Validate shipped configuration before backing up or replacing components.
   const pluginManifest=await json(join(repository,'plugins','deepseek-monitor','plugin.json'));
   if(pluginManifest?.name!=='deepseek-monitor'||typeof pluginManifest.version!=='string'||!pluginManifest.version)throw new Error('Invalid shipped plugin manifest.');
+  const metadata=await json(join(repository,'package.json'));
+  const codexManifest=await json(join(repository,plugin,'.codex-plugin','plugin.json'));
+  if(metadata.version!==pluginManifest.version||codexManifest.version!==pluginManifest.version||codexManifest.name!==pluginManifest.name)throw new Error('Inconsistent plugin release metadata.');
+  const entries=['plugins/deepseek-monitor/hooks/task-preflight.mjs','skills/deepseek-helper/SKILL.md','skills/deepseek-helper/scripts/delegate.mjs'];
+  if(!skipGemini)entries.push('skills/gemini-reviewer/SKILL.md','skills/gemini-reviewer/scripts/review.mjs','skills/gemini-reviewer/scripts/verify-result.mjs');
+  for(const entry of entries)if(!(await lstat(join(repository,entry))).isFile())throw new Error('Missing required component file: '+entry);
   const mcpConfigs=new Map();
   for(const name of ['mcp.json','.mcp.json']){
     const config=await json(join(repository,'plugins','deepseek-monitor',name));
@@ -125,19 +156,26 @@ export async function install({codexHome=process.env.CODEX_HOME||join(homedir(),
     mcpConfigs.set(name,config);
   }
   const taskHookConfig=configureTaskHookCommands(await json(join(repository,'plugins','deepseek-monitor','hooks','hooks.json')));
+  const indexEntry=await lstat(marketplaceIndex).catch(error=>{if(error.code!=='ENOENT')throw error;});
+  if(indexEntry&&(!indexEntry.isFile()||indexEntry.isSymbolicLink()))throw new Error('The marketplace manifest must be a regular file.');
+  if(indexEntry&&!overwrite)throw new Error('Already installed: '+marketplaceIndex+'. Use --overwrite to back up and replace this component.');
   let backupDirectory=null;
-  if(overwrite&&await Promise.all(targets.map(exists)).then(values=>values.some(Boolean))){
-    backupDirectory=join(codexHome,'backups','deepseek-companion-'+Date.now());await mkdir(backupDirectory,{recursive:true});
-    for(const target of targets)if(await exists(target))await cp(target,join(backupDirectory,target===pluginTarget?'deepseek-monitor':'deepseek-helper'),{recursive:true});
+  if(previousTargets.length||indexEntry){
+    const backupRoot=await checkedDirectory(codexHome,'backups');
+    await mkdir(backupRoot,{recursive:true});
+    backupDirectory=await mkdtemp(join(backupRoot,'deepseek-companion-'));
+    for(const [component,target] of previousTargets){
+      const destination=component===marketplaceCopy?component:basename(component);
+      await cp(target,join(backupDirectory,destination),{recursive:true});
+    }
+    if(indexEntry)await cp(marketplaceIndex,join(backupDirectory,'deepseek-companion-marketplace/.agents/plugins/marketplace.json'));
   }
-  // The backup retains any prior local additions. Refresh owned component
-  // directories so source deletions cannot leave retired adapters executable.
-  if(overwrite)for(const component of ['plugins/deepseek-monitor','skills/deepseek-helper']){
-    await refreshOwnedComponent(codexHome,component);
+  // Finish backing up every component before refreshing the first one.
+  for(const [component,target] of targets){
+    if(overwrite)await refreshOwnedComponent(codexHome,component);
+    await mkdir(dirname(target),{recursive:true});
+    await cp(join(repository,component),target,{recursive:true,force:true,filter:shippedFile});
   }
-  await mkdir(dirname(pluginTarget),{recursive:true});await mkdir(dirname(skillTarget),{recursive:true});
-  await cp(join(repository,'plugins','deepseek-monitor'),pluginTarget,{recursive:true,force:true});
-  await cp(join(repository,'skills','deepseek-helper'),skillTarget,{recursive:true,force:true});
   for(const name of ['mcp.json','.mcp.json']){
     const path=join(pluginTarget,name),config=mcpConfigs.get(name);
     config.mcpServers['deepseek-monitor'].command=process.execPath;
@@ -149,24 +187,24 @@ export async function install({codexHome=process.env.CODEX_HOME||join(homedir(),
   await mkdir(dirname(hookRuntimePath),{recursive:true});
   await writeFile(hookConfigPath,JSON.stringify(taskHookConfig,null,2)+'\n');
   await writeFile(hookRuntimePath,JSON.stringify({codexHome},null,2)+'\n');
-  // Persist only known application paths, preserving either backend when the
-  // caller updates just the other. Credentials and unknown fields are not copied.
+  // Keep Harness location only. Qwen network settings stay outside this file.
   if(Object.keys(localConfig).length)await writeFile(localConfigPath,JSON.stringify(localConfig,null,2)+'\n');
   await mkdir(join(installedMarketplace,'.agents','plugins'),{recursive:true});
   // Keep sources inside the marketplace root without cross-directory traversal.
   await refreshOwnedComponent(codexHome,'deepseek-companion-marketplace/plugins/deepseek-monitor');
   await mkdir(dirname(marketplacePlugin),{recursive:true});await cp(pluginTarget,marketplacePlugin,{recursive:true,force:true});
   const manifest={name:'deepseek-codex-companion',interface:{displayName:'DeepSeek Codex Companion'},plugins:[{name:'deepseek-monitor',source:{source:'local',path:'./plugins/deepseek-monitor'},policy:{installation:'AVAILABLE',authentication:'ON_INSTALL'},category:'Productivity'}]};
-  await writeFile(join(installedMarketplace,'.agents','plugins','marketplace.json'),JSON.stringify(manifest,null,2)+'\n');
-  return {pluginTarget,skillTarget,marketplaceRoot:installedMarketplace,backupDirectory,hookConfigPath,hookRuntimePath,hooksIncluded:true,hookTrustRequired:true,dshHome:localConfig.installation??null,zcodeInstallation:localConfig.zcodeInstallation??null,nextCommands:[`codex plugin marketplace add "${installedMarketplace}" --json`,'codex plugin add deepseek-monitor@deepseek-codex-companion --json']};
+  await writeFile(marketplaceIndex,JSON.stringify(manifest,null,2)+'\n');
+  return {version:pluginManifest.version,pluginTarget,skillTarget,geminiTarget,marketplaceRoot:installedMarketplace,backupDirectory,hookConfigPath,hookRuntimePath,hooksIncluded:true,hookTrustRequired:true,dshHome:localConfig.installation??null,nextCommands:[`codex plugin marketplace add "${installedMarketplace}" --json`,'codex plugin add deepseek-monitor@deepseek-codex-companion --json']};
 }
 
 export async function main(){
   const args=process.argv.slice(2),options={};
   for(let i=0;i<args.length;i++){
-    if(args[i]==='--help'){console.log('node scripts/install.mjs [--dsh-home "D:/DeepSeek Harness"] [--zcode-home "D:/Zcode"] [--codex-home PATH] [--overwrite]\nCopies the Skill and plugin with task preflight hooks, resolves Node, preserves Harness/ZCode paths, and creates a local marketplace.\nAfter registering the plugin, review its hooks in Codex /hooks; native hook trust is still required.\nIt does not edit global hooks, AGENTS.md, configuration or trust, log in, call a model, or remove application data.');return;}
+    if(args[i]==='--help'){console.log('node scripts/install.mjs [--dsh-home "D:/DeepSeek Harness"] [--skip-gemini] [--codex-home PATH] [--overwrite]\nCopies deepseek-helper, gemini-reviewer and the monitor with task hooks. --skip-gemini leaves the reviewer untouched. --overwrite backs up replaced components.\nAfter registering the plugin, review its hooks in Codex /hooks; native hook trust is still required.\nIt does not edit global hooks, AGENTS.md, configuration or trust, log in, call a model, or remove application data.');return;}
     if(args[i]==='--overwrite')options.overwrite=true;
-    else if(['--dsh-home','--codex-home','--zcode-home'].includes(args[i])){if(!args[i+1]||args[i+1].startsWith('--'))throw new Error('Missing path argument');const key={'--dsh-home':'dshHome','--codex-home':'codexHome','--zcode-home':'zcodeHome'}[args[i]];options[key]=args[++i];}
+    else if(args[i]==='--skip-gemini')options.skipGemini=true;
+    else if(['--dsh-home','--codex-home'].includes(args[i])){if(!args[i+1]||args[i+1].startsWith('--'))throw new Error('Missing path argument');const key={'--dsh-home':'dshHome','--codex-home':'codexHome'}[args[i]];options[key]=args[++i];}
     else throw new Error('Unknown argument: '+args[i]);
   }
   console.log(JSON.stringify(await install(options),null,2));

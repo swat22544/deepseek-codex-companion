@@ -7,9 +7,9 @@
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141516">
   <meta name="referrer" content="no-referrer">
-  <title>DeepSeek + GLM · 协作监看</title>
+  <title>DeepSeek + Qwen ×2 + Gemini · 协作监看</title>
   <style>
-/* panel-styles.css — DeepSeek × GLM 双模型协作监看面板
+/* panel-styles.css — DeepSeek、双路 Qwen 与 Gemini 协作监看面板
    整份替换 panel.html 内 <style> 内容；仅 CSS，无 animation/transition。 */
 
 :root {
@@ -19,7 +19,8 @@
   --accent: #3772bb; --selected: #eaf2fc; --focus: #74a1dd;
   --success: #487462; --danger: #b44949; --danger-bg: #fff3f2;
   --harness: #406be8; --harness-ink: #3a5fd0; --harness-soft: #edf2fd;
-  --zcode: #128577; --zcode-ink: #0f6f63; --zcode-soft: #e9f3f2;
+  --qwen: #128577; --qwen-ink: #0f6f63; --qwen-soft: #e9f3f2;
+  --gemini: #8063ce; --gemini-ink: #6946b9; --gemini-soft: #f3effc;
   --mono: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
   color: var(--ink); background: var(--canvas); font-size: 13px;
@@ -31,13 +32,16 @@
     --accent: #a1c7f7; --selected: #203044; --focus: #8ab5ee;
     --success: #98b9a8; --danger: #f0aaa5; --danger-bg: #332323;
     --harness: #7f9ff3; --harness-ink: #9cb2f7; --harness-soft: #252b39;
-    --zcode: #3fbfae; --zcode-ink: #6fd2c3; --zcode-soft: #1b302e;
+    --qwen: #3fbfae; --qwen-ink: #6fd2c3; --qwen-soft: #1b302e;
+    --gemini: #b69bf4; --gemini-ink: #c9b6f5; --gemini-soft: #2e253e;
   }
 }
 
-/* data-backend 统一品牌映射：harness=DeepSeek 蓝，zcode=GLM 青绿 */
+/* 两路本地 Qwen 共用青绿色，用 A / B 识别。历史 GLM 使用中性色。 */
 [data-backend="harness"] { --brand: var(--harness); --brand-ink: var(--harness-ink); --brand-soft: var(--harness-soft); }
-[data-backend="zcode"] { --brand: var(--zcode); --brand-ink: var(--zcode-ink); --brand-soft: var(--zcode-soft); }
+[data-backend="qwen"], [data-backend="qwen-a"], [data-backend="qwen-b"] { --brand: var(--qwen); --brand-ink: var(--qwen-ink); --brand-soft: var(--qwen-soft); }
+[data-backend="zcode"] { --brand: var(--subtle); --brand-ink: var(--muted); --brand-soft: var(--surface); }
+[data-backend="gemini"] { --brand: var(--gemini); --brand-ink: var(--gemini-ink); --brand-soft: var(--gemini-soft); }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; width: 100%; height: 100%; overscroll-behavior: none; }
@@ -73,13 +77,15 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
 .overline { font-size: 10px; font-weight: 600; letter-spacing: 1.2px; color: var(--subtle); }
 .overview-heading h2 { font-size: 13px; font-weight: 600; letter-spacing: -.2px; margin: 0; white-space: nowrap; }
 .overview-heading p { margin: 0; min-width: 0; color: var(--muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.backend-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 980px; }
+.backend-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; max-width: 1380px; }
 .backend-card { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); text-align: left; }
 .backend-card[aria-pressed="true"] { border-color: color-mix(in srgb, var(--brand) 45%, transparent); background: var(--brand-soft); }
 .backend-card[aria-pressed="true"] .backend-name { color: var(--brand-ink); }
 .backend-symbol { display: grid; place-items: center; width: 26px; height: 26px; flex-shrink: 0; border: 1px solid color-mix(in srgb, var(--brand) 30%, transparent); border-radius: 7px; background: color-mix(in srgb, var(--brand) 14%, var(--canvas)); color: var(--brand-ink); font-size: 12px; font-weight: 600; line-height: 1; }
 .backend-copy { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .backend-name { font-size: 12px; font-weight: 600; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; }
+.lane { display: inline-block; margin-left: 4px; padding: 1px 4px; border-radius: 4px; color: var(--muted); background: var(--sidebar); font-size: 10px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lane[data-busy="true"] { color: var(--brand-ink); background: color-mix(in srgb, var(--brand) 13%, var(--brand-soft)); font-weight: 600; }
 .backend-model { font-family: var(--mono); font-size: 10px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
 .backend-metrics { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; text-align: right; }
 .backend-active { font-size: 15px; font-weight: 600; line-height: 1.25; color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -100,7 +106,7 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
 
 /* 来源过滤与状态过滤 */
 .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.filter { flex: 1 1 auto; min-width: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--canvas); color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.2; padding: 6px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.filter { flex: 1 0 auto; min-width: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--canvas); color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.2; padding: 6px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .filter[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--canvas); font-weight: 600; }
 .status-filter { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; min-width: 0; color: var(--muted); font-size: 11px; line-height: 1.4; }
 .status-filter select { appearance: none; -webkit-appearance: none; width: 100%; min-width: 0; height: 32px; padding: 0 26px 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--canvas) url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23878e98' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 9px center / 10px 10px; color: var(--ink); font-size: 12px; cursor: pointer; }
@@ -115,7 +121,7 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
 .run-row .dot { margin-top: 7px; }
 .dot[data-status="running"], .dot[data-status="preparing"] { background: var(--accent); }
 .dot[data-status="completed"] { background: var(--success); }
-.dot[data-status="failed"], .dot[data-status="interrupted"] { background: var(--danger); }
+.dot[data-status="attention"], .dot[data-status="failed"], .dot[data-status="interrupted"] { background: var(--danger); }
 .run-copy { display: block; min-width: 0; flex: 1; }
 .run-title { display: block; font-size: 12px; font-weight: 500; line-height: 1.55; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-meta { display: flex; align-items: center; gap: 6px; margin-top: 5px; color: var(--muted); font-size: 10px; line-height: 1.4; font-variant-numeric: tabular-nums; }
@@ -143,6 +149,7 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
 .status[data-status="running"], .status[data-status="preparing"] { color: var(--accent); background: var(--selected); }
 .status[data-status="failed"], .status[data-status="interrupted"] { color: var(--danger); background: var(--danger-bg); }
 .status[data-status="completed"] { color: var(--success); }
+#review-verdict[data-attention="true"] { color: var(--danger); }
 .metadata { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 13px; margin-top: 14px; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .metadata-item { display: inline-flex; gap: 5px; align-items: center; min-width: 0; }
 .metadata-item svg { width: 13px; height: 13px; }
@@ -151,6 +158,11 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
 .timing { margin-top: 12px; color: var(--muted); font-size: 11px; line-height: 1.8; font-variant-numeric: tabular-nums; }
 .timing p { margin: 0; overflow-wrap: anywhere; }
 .timing-progress { color: var(--subtle); }
+.review { margin-top: 12px; border-inline-start: 2px solid var(--brand); padding-inline-start: 10px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1.75; overflow-wrap: anywhere; }
+.review-row { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 16px; }
+.review-row strong { color: var(--brand-ink); font-size: 12px; }
+.review-row :empty { display: none; }
+#review-counts { color: var(--ink); }
 
 .detail-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 28px; border-bottom: 1px solid var(--line); flex-shrink: 0; min-height: 44px; }
 .tabs { display: flex; align-self: stretch; gap: 19px; }
@@ -208,6 +220,11 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
   .status-filter select:hover, .search:hover { border-color: color-mix(in srgb, var(--ink) 22%, var(--line)); }
 }
 
+@media (min-width: 561px) {
+  .filters { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .filter { grid-column: span 2; }
+  .filter:nth-last-child(-n+2) { grid-column: span 3; }
+}
 /* 紧凑侧栏（560–999） */
 @media (max-width: 999px) {
   .layout { grid-template-columns: 232px minmax(0, 1fr); }
@@ -221,7 +238,45 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
   .detail-foot { padding: 10px 22px; }
 }
 
-/* ≤560：上下布局，总览紧凑两卡，列表限高 */
+/* 三组并排时，先把任务数放在型号下方，再按可用宽度收起次要信息。 */
+@media (max-width: 1199px) {
+  .backend-card { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 6px 8px; padding: 9px 10px; }
+  .backend-symbol { width: 22px; height: 22px; }
+  .backend-metrics { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+  .backend-active { font-size: 12px; }
+}
+@media (max-width: 999px) {
+  .filters { gap: 4px; }
+  .filter { padding-inline: 4px; }
+}
+@media (min-width: 561px) and (max-width: 999px) {
+  .run-row { padding-inline: 8px; gap: 7px; }
+  .run-meta { gap: 4px; }
+}
+@media (min-width: 561px) and (max-width: 820px) {
+  .backend-symbol, .backend-name small { display: none; }
+  .backend-card { grid-template-columns: minmax(0, 1fr); padding-inline: 8px; }
+}
+@media (min-width: 561px) and (max-width: 705px) {
+  .detail-toolbar { padding-inline: 14px; }
+  .tabs { gap: 8px; }
+  .tools { gap: 3px; }
+  .icon-button { padding-inline: 5px; min-width: 30px; }
+  .button-label { display: none; }
+  .backend-model { font-size: 9px; }
+  .backend-model .model-effort { display: none; }
+  .backend-total { font-size: 9px; }
+}
+/* 低高度及窄面板允许滚动至详情，避免摘要挤掉回复区 */
+@media (max-height: 780px), (max-width: 680px) {
+  .app { overflow-y: auto; }
+  .layout { flex: 1 0 auto; }
+  .main { min-height: 400px; }
+  .detail { min-height: min-content; }
+  .content { flex: 1 0 200px; max-height: max(250px, 48dvh); }
+  .run-list { flex-basis: 0; }
+}
+/* ≤560：上下布局，列表限高 */
 @media (max-width: 560px) {
   .topbar { min-height: 50px; padding: 0 14px; gap: 8px; }
   .brand { gap: 8px; }
@@ -232,22 +287,21 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
   .overview-heading > div { gap: 6px; }
   .overview-heading p { font-size: 10px; }
   .backend-cards { gap: 8px; }
-  .backend-card { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 6px 8px; padding: 9px 10px; border-radius: 9px; }
-  .backend-symbol { width: 22px; height: 22px; border-radius: 6px; font-size: 11px; }
-  .backend-name { font-size: 11px; white-space: nowrap; }
-  .backend-model { font-size: 9px; white-space: nowrap; }
-  .backend-metrics { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
-  .backend-active { font-size: 12px; }
-  .backend-total { font-size: 9px; }
+  .backend-card { grid-template-columns: minmax(0, 1fr); border-radius: 9px; padding-inline: 8px; }
+  .backend-symbol, .backend-name small, .backend-model { display: none; }
+  .backend-name { color: var(--brand-ink); font-size: 12px; white-space: nowrap; }
+  .backend-metrics { flex-direction: column; gap: 2px; }
+  .backend-card { text-align: center; }
   .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
-  .sidebar-head { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "heading search" "filters status"; gap: 8px 10px; align-items: center; padding: 10px 12px 9px; }
-  .sidebar-head .section-heading { grid-area: heading; margin: 0; }
+  .sidebar-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "search status" "filters filters"; gap: 8px 10px; align-items: center; padding: 10px 12px 9px; }
+  .sidebar-head .section-heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .sidebar-head .search { grid-area: search; height: 34px; }
   .sidebar-head .filters { grid-area: filters; margin: 0; }
   .sidebar-head .status-filter { grid-area: status; margin: 0; }
-  .status-filter { gap: 4px; }
-  .run-list { max-height: 118px; padding: 0 8px 8px; }
+  .sidebar-head .status-filter > span { display: none; }
+  .status-filter select { height: 34px; }
+  .run-list { flex-basis: auto; max-height: 118px; padding: 0 8px 8px; }
   .run-row { padding: 8px 10px; margin: 0; align-items: center; }
   .run-row .dot { margin-top: 0; }
   .run-copy { display: flex; align-items: center; gap: 10px; }
@@ -273,8 +327,24 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
   .detail-foot { padding: 8px 16px; font-size: 9px; }
 }
 
+@media (max-width: 375px) {
+  .lane { margin-left: 2px; padding-inline: 1px; }
+}
+@media (max-width: 470px) {
+  .brand-caption, .overline { display: none; }
+  .backend-cards { gap: 5px; }
+  .backend-card { padding: 7px 4px; }
+  .detail-toolbar { gap: 4px; padding-inline: 10px; }
+  .tabs { gap: 6px; }
+}
+@media (max-width: 375px) {
+  .brand-mark { display: none; }
+  .brand-name { font-size: 12px; }
+  .tab-count { display: none; }
+}
 @media (pointer: coarse) {
-  .search { height: 42px; }
+  .search, .sidebar-head .search { height: 44px; }
+  .icon-button, .tab, .filter { min-width: 44px; }
   .search input { font-size: 16px; }
   .status-filter select { min-height: 44px; font-size: 16px; }
   .icon-button, .tab, .text-button { min-height: 44px; }
@@ -292,20 +362,24 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12h3l3-6 4 12 3-6h3"/></svg></span>
-        <span class="brand-name">DeepSeek <span class="brand-plus">+</span> GLM</span><span class="brand-caption">协作监看</span>
+        <span class="brand-name">DeepSeek <span class="brand-plus">+</span> Qwen ×2 <span class="brand-plus">+</span> Gemini</span><span class="brand-caption">协作监看</span>
       </div>
       <div class="connection" id="connection" data-state="connecting"><span class="dot"></span><span id="connection-label">监看连接中</span></div>
     </header>
-    <section class="overview" aria-label="双模型协作总览">
-      <div class="overview-heading"><div><span class="overline">COLLABORATION</span><h2>协作总览</h2></div><p id="parallel-summary" aria-live="polite">正在读取两路任务</p></div>
+    <section class="overview" aria-label="三组协作总览">
+      <div class="overview-heading"><div><span class="overline">COLLABORATION</span><h2>协作总览</h2></div><p id="parallel-summary" aria-live="polite">正在读取任务</p></div>
       <div class="backend-cards">
-        <button class="backend-card" id="card-harness" data-backend="harness" type="button" aria-pressed="false" aria-label="筛选 DeepSeek 任务">
-          <span class="backend-symbol" aria-hidden="true">D</span><span class="backend-copy"><strong class="backend-name">DeepSeek <small>Harness</small></strong><span class="backend-model">V4.1 Flash 1017 · Max</span></span>
+        <button class="backend-card" id="card-harness" aria-describedby="active-harness total-harness" data-backend="harness" type="button" aria-pressed="false" aria-label="筛选 DeepSeek 任务">
+          <span class="backend-symbol" aria-hidden="true">D</span><span class="backend-copy"><strong class="backend-name">DeepSeek <small>Harness</small></strong><span class="backend-model">V4.1 Flash 1214<span class="model-effort"> · XHigh → High</span></span></span>
           <span class="backend-metrics"><strong class="backend-active" id="active-harness">—</strong><span class="backend-total" id="total-harness">等待记录</span></span>
         </button>
-        <button class="backend-card" id="card-zcode" data-backend="zcode" type="button" aria-pressed="false" aria-label="筛选 GLM 任务">
-          <span class="backend-symbol" aria-hidden="true">G</span><span class="backend-copy"><strong class="backend-name">GLM <small>ZCode</small></strong><span class="backend-model">5.3 Flash · High</span></span>
-          <span class="backend-metrics"><strong class="backend-active" id="active-zcode">—</strong><span class="backend-total" id="total-zcode">等待记录</span></span>
+        <button class="backend-card" id="card-qwen" aria-describedby="active-qwen total-qwen lane-qwen-a lane-qwen-b" data-backend="qwen" type="button" aria-pressed="false" aria-label="筛选本地 Qwen 双路任务">
+          <span class="backend-symbol" aria-hidden="true">Q</span><span class="backend-copy"><strong class="backend-name">Qwen<span class="lane" id="lane-qwen-a">A —</span><span class="lane" id="lane-qwen-b">B —</span></strong><span class="backend-model">Qwen3.8-27B<span class="model-effort"> · 请求 XHigh</span></span></span>
+          <span class="backend-metrics"><strong class="backend-active" id="active-qwen">—</strong><span class="backend-total" id="total-qwen">等待记录</span></span>
+        </button>
+        <button class="backend-card" id="card-gemini" aria-describedby="active-gemini total-gemini" data-backend="gemini" type="button" aria-pressed="false" aria-label="筛选 Gemini 独立审核任务">
+          <span class="backend-symbol" aria-hidden="true">N</span><span class="backend-copy"><strong class="backend-name">Gemini <small>Antigravity</small></strong><span class="backend-model">4 Neon · Extra</span></span>
+          <span class="backend-metrics"><strong class="backend-active" id="active-gemini">—</strong><span class="backend-total" id="total-gemini">等待记录</span></span>
         </button>
       </div>
     </section>
@@ -315,7 +389,13 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
         <div class="sidebar-head">
           <div class="section-heading"><h2>任务</h2><span class="count" id="run-count">0</span></div>
           <label class="search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><span class="visually-hidden">搜索任务</span><input id="search" type="search" placeholder="搜索任务…" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search"></label>
-        <div class="filters" id="backend-filters" aria-label="按模型筛选"><button class="filter" id="filter-all" data-filter="all" type="button" aria-pressed="true">全部</button><button class="filter" id="filter-harness" data-filter="harness" type="button" aria-pressed="false">DeepSeek</button><button class="filter" id="filter-zcode" data-filter="zcode" type="button" aria-pressed="false">GLM</button></div>
+        <div class="filters" id="backend-filters" role="group" aria-label="按来源筛选">
+          <button class="filter" id="filter-all" data-filter="all" type="button" aria-pressed="true">全部</button>
+          <button class="filter" id="filter-harness" data-filter="harness" type="button" aria-pressed="false">DeepSeek</button>
+          <button class="filter" id="filter-qwen" data-filter="qwen" type="button" aria-pressed="false">Qwen</button>
+          <button class="filter" id="filter-gemini" data-filter="gemini" type="button" aria-pressed="false">Gemini</button>
+          <button class="filter" id="filter-zcode" data-filter="zcode" type="button" aria-pressed="false">GLM 历史</button>
+        </div>
         <label class="status-filter" for="status-filter"><span>状态</span><select id="status-filter" aria-label="状态"><option value="all">全部状态</option><option value="active">进行中</option><option value="completed">已完成</option><option value="attention">需关注</option></select></label>
         </div>
         <ul class="run-list" id="run-list"></ul>
@@ -328,16 +408,23 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
         </section>
         <article class="detail" id="detail" hidden>
           <header class="detail-head">
-            <div class="eyebrow">DEEPSEEK + GLM / TASK DETAIL</div>
+            <div class="eyebrow">DEEPSEEK + QWEN ×2 + GEMINI / TASK DETAIL</div>
             <div class="title-line"><h1 id="task-title"></h1><span class="status" id="task-status"></span></div>
             <div class="metadata">
-              <span id="task-backend" title="外部辅助代理运行来源"></span><span class="metadata-separator" aria-hidden="true"></span>
+              <span id="task-backend" title="任务来源"></span><span class="metadata-separator" aria-hidden="true"></span>
               <span class="metadata-item"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.7 6.3L21 12l-6.3 2.7L12 21l-2.7-6.3L3 12l6.3-2.7Z"/></svg><span id="task-model"></span></span>
               <span class="metadata-separator" aria-hidden="true"></span><span id="task-mode"></span>
               <span class="metadata-separator" aria-hidden="true"></span>
               <span class="metadata-item elapsed"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg><span id="task-elapsed"></span></span>
             </div>
-            <div class="timing" id="task-timing" hidden><p id="task-budgets"></p><p class="timing-progress" id="task-progress"></p></div>
+            <div class="timing" id="task-timing" hidden>
+              <p id="task-budgets"></p><p class="timing-progress" id="task-progress"></p>
+              <p id="task-generation" hidden></p>
+            </div>
+            <section id="review" class="review" data-backend="gemini" aria-label="独立审核摘要" hidden>
+              <div class="review-row"><strong id="review-verdict"></strong><span id="review-counts"></span><span id="review-decisions"></span></div>
+              <div id="review-usage"></div>
+            </section>
             <div class="run-error" id="run-error" role="status" hidden></div>
           </header>
           <div class="detail-toolbar">
@@ -374,15 +461,36 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
       const $ = (id) => document.getElementById(id);
       const state = { runs: [], selectedId: null, run: null, query: '', backend: 'all', status: 'all', tab: 'reply', follow: true, connected: false, hasLoaded: false, busy: false, queued: false, suspended: false, disposed: false, fetchedAt: 0 };
       const statusNames = { preparing: '准备中', running: '进行中', completed: '待主代理复核', failed: '失败', interrupted: '监看记录中断' };
-      const modeNames = { text: '文本任务', 'text-only': '文本任务', inspect: '文件审查', propose: '候选实现', snapshot: '文件快照', 'file-snapshot': '文件快照', candidate: '候选实现', 'candidate-files': '候选实现', files: '文件快照' };
-      const knownBackend = (run) => run?.backend === undefined || run?.backend === 'harness' || run?.backend === 'zcode';
-      const backendLabel = (run) => run?.backend === 'zcode' ? 'GLM · ZCode' : knownBackend(run) ? 'DeepSeek · Harness' : '来源未知';
+      const modeNames = { review: '独立审核', text: '文本任务', 'text-only': '文本任务', inspect: '文件审查', propose: '候选实现', snapshot: '文件快照', 'file-snapshot': '文件快照', candidate: '候选实现', 'candidate-files': '候选实现', files: '文件快照' };
+      const backends = ['harness', 'qwen-a', 'qwen-b', 'gemini'];
+      const sources = {
+        harness: ['DeepSeek', 'DeepSeek · Harness'],
+        'qwen-a': ['Qwen A', 'Qwen A · 本地'],
+        'qwen-b': ['Qwen B', 'Qwen B · 本地'],
+        gemini: ['Gemini', 'Gemini · Antigravity'],
+        zcode: ['GLM 历史', 'GLM · ZCode（历史）']
+      };
+      const groups = ['harness', 'qwen', 'gemini'];
+      const filters = ['all', ...groups, 'zcode'];
+      const knownBackend = run => run?.backend === undefined || backends.includes(run.backend) || run.backend === 'zcode';
+      const isQwen = run => run?.backend === 'qwen-a' || run?.backend === 'qwen-b';
+      const groupOf = run => isQwen(run) ? 'qwen' : run.backend ?? 'harness';
+      const isGemini = run => run?.backend === 'gemini';
+      const validNeon = run => isGemini(run) && run.model?.model === 'gemini-4-neon-xhigh' && run.model?.reasoningEffort === 'xhigh';
+      const backendLabel = run => knownBackend(run) ? sources[run?.backend ?? 'harness'][1] : '来源未知';
+      const unknownModel = '等待模型信息 · —';
       const modelLabel = (run) => {
-        if (!knownBackend(run)) return '等待模型信息 · —';
-        const expected = run?.backend === 'zcode' ? 'GLM-5.3-Flash' : 'deepseek-flash';
-        const effort = run?.model?.reasoningEffort;
-        if (run?.model?.model !== expected || !(effort === 'max' || (run?.backend === 'zcode' && effort === 'high'))) return '等待模型信息 · —';
-        return `${run.backend === 'zcode' ? 'GLM-5.3-Flash' : 'DeepSeek-V4.1-Flash'} · ${effort === 'high' ? 'High' : 'Max'}`;
+        if (!knownBackend(run)) return unknownModel;
+        if (isGemini(run)) return validNeon(run) ? 'Gemini 4 Neon · Extra' : unknownModel;
+        const {model, reasoningEffort: effort, release, requestedEffort} = run?.model || {};
+        if (isQwen(run)) return model === 'qwen3.8-27b' && ['medium', 'xhigh'].includes(effort)
+          ? 'Qwen3.8-27B · 请求 ' + (effort === 'medium' ? 'Medium' : 'XHigh') : unknownModel;
+        if (run?.backend === 'zcode') return model === 'GLM-5.3-Flash' && ['high', 'max'].includes(effort)
+          ? 'GLM-5.3-Flash · ' + (effort === 'high' ? 'High' : 'Max') : unknownModel;
+        if (model !== 'deepseek-flash' || ![undefined, '1017', '1214'].includes(release)) return unknownModel;
+        const label = 'DeepSeek-V4.1-Flash' + (release ? '-' + release : '');
+        if (effort === 'high' && requestedEffort === 'xhigh') return label + ' · XHigh → High';
+        return effort === 'max' && requestedEffort === undefined ? label + ' · Max' : unknownModel;
       };
       const active = (run) => run && (run.status === 'preparing' || run.status === 'running');
       const text = (value, fallback = '') => typeof value === 'string' ? value : fallback;
@@ -393,7 +501,67 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
       const duration = (ms) => { const seconds = Math.max(0, Math.floor(number(ms) / 1000)); const pad = (n) => String(n).padStart(2, '0'); return seconds >= 3600 ? `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}` : `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`; };
       const element = (tag, className, value) => { const node = document.createElement(tag); if (className) node.className = className; if (value !== undefined) node.textContent = value; return node; };
       const timeoutKind = (run) => run?.timeout && ['total', 'idle'].includes(run.timeout.kind) ? run.timeout.kind : '';
-      const statusLabel = (run) => run?.status === 'failed' && timeoutKind(run) ? (timeoutKind(run) === 'total' ? '总时限已到' : '无进展超时') : statusNames[run?.status] || '状态未知';
+      const isCount = n => Number.isSafeInteger(n) && n >= 0;
+      const generationOf = run => {
+        const g = run?.generation;
+        return isQwen(run) && g && typeof g === 'object' && !Array.isArray(g) && isCount(g.maxTokens) && g.maxTokens > 0 ? g : null;
+      };
+      const generationLabel = run => {
+        const g = generationOf(run);
+        if (!g) return '';
+        const parts = ['Token'];
+        if (isCount(g.promptTokens)) parts.push('输入 ' + g.promptTokens.toLocaleString('zh-CN'));
+        if (isCount(g.completionTokens)) parts.push('已生成 ' + g.completionTokens.toLocaleString('zh-CN'));
+        parts.push('请求上限 ' + g.maxTokens.toLocaleString('zh-CN'));
+        return parts.join(' · ');
+      };
+      const reviewOf = run => isGemini(run) && run.review && typeof run.review === 'object' && !Array.isArray(run.review) ? run.review : {};
+      const verdictNames = { PASS: '未发现问题', ISSUES: '发现问题', INCOMPLETE: '审核不完整' };
+      const verdictLabel = run => {
+        const v = reviewOf(run).verdict;
+        return typeof v === 'string' && Object.hasOwn(verdictNames, v) ? verdictNames[v] : '';
+      };
+      const roundLabel = review => isCount(review.round) && review.round <= 2 ? (review.round === 0 ? '初审' : '复审 ' + review.round) : '';
+      const statusLabel = run => {
+        if (run?.status === 'failed' && timeoutKind(run)) return timeoutKind(run) === 'total' ? '总时限已到' : '无进展超时';
+        if (run?.status === 'failed' && generationOf(run)?.finish === 'length') return '输出已截断';
+        if (isGemini(run) && run.status === 'completed') return verdictLabel(run) || '调用完成';
+        return statusNames[run?.status] || '状态未知';
+      };
+      const needsAttention = run => ['failed','interrupted'].includes(run.status) ||
+        (run.status === 'completed' && ['ISSUES','INCOMPLETE'].includes(reviewOf(run).verdict));
+      function reviewText(run) {
+        const review = reviewOf(run);
+        const parts = (entries, source) => entries.filter(([key]) => isCount(source?.[key]))
+          .map(([key, label]) => label + ' ' + source[key].toLocaleString('zh-CN')).join(' · ');
+        const verdict = [roundLabel(review), verdictLabel(run)].filter(Boolean).join(' · ');
+        const counts = parts(['P0','P1','P2','P3'].map(key=>[key,key]), review.counts);
+        const decisions = parts([['accepted','已采纳'],['dismissed','未采纳']], review) ||
+          (review.verdict === 'ISSUES' ? '待主代理复核' : '');
+        const usage = parts([['inputTokens','输入'],['outputTokens','输出'],['thinkingTokens','思考']], review);
+        return { verdict, counts, decisions, usage: usage && 'Token · ' + usage };
+      }
+      function renderReview(run) {
+        const lines = reviewText(run);
+        $('review').hidden = !Object.values(lines).some(Boolean);
+        $('review-verdict').dataset.attention = String(needsAttention(run));
+        for (const [key, value] of Object.entries(lines)) setText($('review-' + key), value);
+      }
+      function matchesSearch(run, query) {
+        if (!query) return true;
+        const lane = query.match(/(?:^|\s)(?:qwen|千问)[ -]+([ab])(?=\s|$)/i);
+        if (lane && run.backend !== 'qwen-' + lane[1].toLowerCase()) return false;
+        const terms = [run.title, run.id, run.taskType, statusLabel(run), run.backend, backendLabel(run), modelLabel(run)];
+        if (isQwen(run)) terms.push('千问');
+        if (isGemini(run)) {
+          if (run.status === 'completed') terms.push('已完成 调用完成');
+          terms.push('独立审核 谷歌 Google 审查', ...Object.values(reviewText(run)));
+          if (verdictLabel(run)) terms.push(run.review.verdict);
+          if (validNeon(run)) terms.push('gemini-4-neon-xhigh');
+        }
+        const combined = terms.map(value => text(value)).join(' ').toLocaleLowerCase();
+        return query.split(/\s+/).every(term => combined.includes(term));
+      }
       const validMs = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
       const budgetLabel = (ms) => ms % 60000 === 0 ? `${ms / 60000} 分钟` : ms % 1000 === 0 ? `${ms / 1000} 秒` : `${ms} 毫秒`;
       const errorTypeNames = {
@@ -445,6 +613,12 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
         if (kind && run.status === 'failed') {
           const limit = validMs(run.timeout.limitMs) ? `（${budgetLabel(run.timeout.limitMs)}）` : '';
           lines.push(kind === 'total' ? `达到总任务时限${limit}，运行器已停止本次调用。已产生的内容仍需主代理核验。` : `长时间未收到有效进展${limit}，运行器已停止本次调用。这表示观察到的进展超时，不能据此确认网络故障或模型卡死。`);
+        }
+        const generation = generationOf(run);
+        if (!kind && run.status === 'failed' && generation?.finish === 'length') {
+          lines.push(generation.completionTokens === generation.maxTokens
+            ? '生成量达到请求上限，服务端已截断输出。'
+            : '服务端因长度限制截断了输出。请核对生成上限与剩余上下文。');
         }
         const detail = errorDescription(run.errorDetails);
         if (detail.length && run.status === 'failed') lines.push(...detail);
@@ -500,7 +674,7 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
         if (window.parent === window) return Promise.reject(new Error('请从 Codex 或本地监看地址打开面板。'));
         if (!bridgePromise) {
           const version = activityVersion;
-          const initializing = rpcRequest('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'deepseek-monitor', version: '1.4.0' }, appCapabilities: {} })
+          const initializing = rpcRequest('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'deepseek-monitor', version: '1.5.0' }, appCapabilities: {} })
             .then(() => {
               if (!canRefresh() || version !== activityVersion) throw new Error('面板已暂停或关闭');
               rpcNotify('ui/notifications/initialized', {});
@@ -604,29 +778,42 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
         $('detail').hidden = !hasSelection || !state.run;
         if (!state.run) {
           setText($('empty-title'), hasSelection ? '正在读取任务' : state.runs.length ? '没有匹配的任务' : state.hasLoaded ? '等待第一个任务' : '正在连接任务');
-          setText($('empty-description'), hasSelection ? '任务进展与回复即将显示在这里。' : state.runs.length ? '调整模型、状态或搜索条件，查看其他任务。' : '主代理调用 DeepSeek 或 GLM 后，两路任务会自动出现在这里。');
+          setText($('empty-description'), hasSelection ? '任务进展与回复即将显示在这里。' : state.runs.length ? '调整模型、状态或搜索条件，查看其他任务。' : '调用 DeepSeek、Qwen 或 Gemini 后，任务会自动出现在这里。');
         }
       }
       function filteredRuns() {
         const query = state.query.toLocaleLowerCase();
         return state.runs.filter(run => knownBackend(run)
-          && (state.backend === 'all' || (run.backend || 'harness') === state.backend)
-          && (state.status === 'all' || (state.status === 'active' ? active(run) : state.status === 'attention' ? ['failed', 'interrupted'].includes(run.status) : run.status === 'completed'))
-          && [run.title, run.id, run.taskType, statusLabel(run), backendLabel(run)].some(value => text(value).toLocaleLowerCase().includes(query)));
+          && (state.backend === 'all' || groupOf(run) === state.backend)
+          && (state.status === 'all' || (state.status === 'active' ? active(run) : state.status === 'attention' ? needsAttention(run) : run.status === 'completed'))
+          && matchesSearch(run, query));
       }
       function renderOverview() {
-        const counts = {};
-        for (const backend of ['harness', 'zcode']) {
-          const runs = state.runs.filter(run => knownBackend(run) && (run.backend || 'harness') === backend);
-          counts[backend] = runs.filter(active).length;
-          setText($('active-' + backend), state.hasLoaded ? `${counts[backend]} 进行中` : '—');
-          setText($('total-' + backend), state.hasLoaded ? `${runs.length} 条记录` : '等待记录');
-          $('card-' + backend).setAttribute('aria-pressed', String(state.backend === backend));
+        const live = state.runs.filter(run => knownBackend(run) && run.backend !== 'zcode');
+        const running = live.filter(active);
+        const busy = new Set(running.map(run => run.backend ?? 'harness')).size;
+        const busyGroups = new Set(running.map(groupOf)).size;
+        for (const group of groups) {
+          const count = running.filter(run => groupOf(run) === group).length;
+          const total = live.filter(run => groupOf(run) === group).length;
+          setText($('active-' + group), state.hasLoaded ? count + ' 进行中' : '—');
+          setText($('total-' + group), state.hasLoaded ? total + ' 条记录' : '等待记录');
+          $('card-' + group).setAttribute('aria-pressed', String(state.backend === group));
         }
-        const label = !state.hasLoaded ? '正在读取两路任务' : !state.connected ? '连接中断 · 记录待刷新'
-          : counts.harness && counts.zcode ? '两路均有任务进行中' : counts.harness || counts.zcode ? '单路有任务进行中' : '两路暂无进行中任务';
+        for (const backend of ['qwen-a', 'qwen-b']) {
+          const lane = $('lane-' + backend);
+          const name = backend.slice(-1).toUpperCase();
+          const count = running.filter(run => run.backend === backend).length;
+          const total = live.filter(run => run.backend === backend).length;
+          setText(lane, name + ' ' + (state.hasLoaded ? count : '—'));
+          lane.dataset.busy = String(count > 0);
+          lane.title = 'Qwen ' + name + (state.hasLoaded ? ' · ' + count + ' 进行中 · ' + total + ' 条记录' : ' · 等待记录');
+          lane.setAttribute('aria-label', lane.title);
+        }
+        const label = !state.hasLoaded ? '正在读取任务' : !state.connected ? '连接中断 · 记录待刷新'
+          : busy ? busyGroups + ' 组 · ' + busy + ' 路进行中' : '暂无进行中任务';
         setText($('parallel-summary'), label);
-        $('parallel-summary').title = '仅统计最近 100 条内的监看记录；不代表后端可用性，也不证明模型正在同时推理。';
+        $('parallel-summary').title = '仅统计最近 100 条内的记录，排除历史 GLM。Qwen 组内的 A、B 数字为各路进行中数量。记录状态不代表后端可用性或同时推理。';
       }
       function applyFilters() {
         const visible = filteredRuns();
@@ -639,9 +826,9 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
         renderList(); renderEmpty();
       }
       function chooseBackend(backend) {
-        if (!['all', 'harness', 'zcode'].includes(backend)) return;
+        if (!filters.includes(backend)) return;
         state.backend = backend;
-        for (const value of ['all', 'harness', 'zcode']) $('filter-' + value).setAttribute('aria-pressed', String(value === backend));
+        for (const value of filters) $('filter-' + value).setAttribute('aria-pressed', String(value === backend));
         applyFilters();
       }
       function renderList() {
@@ -649,7 +836,7 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
         const visible = filteredRuns();
         renderOverview();
         setText($('run-count'), visible.length === state.runs.length ? String(state.runs.length) : `${visible.length} / ${state.runs.length}`);
-        const signature = JSON.stringify([state.selectedId, query, state.backend, state.status, visible.map((run) => [run.id, run.title, backendLabel(run), run.status, timeoutKind(run), run.startedAt])]);
+        const signature = JSON.stringify([state.selectedId, query, state.backend, state.status, visible.map((run) => [run.id, run.title, backendLabel(run), run.status, statusLabel(run), run.startedAt])]);
         if (signature === listSignature) return;
         listSignature = signature;
         const focusedId = document.activeElement?.closest?.('[data-run-id]')?.dataset.runId;
@@ -660,10 +847,10 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
           const button = element('button', 'run-row'); button.type = 'button'; button.dataset.runId = run.id; button.setAttribute('aria-current', String(run.id === state.selectedId));
           button.dataset.backend = run.backend || 'harness';
           button.title = `${text(run.title, '未命名任务')} · ${backendLabel(run)} · ${statusLabel(run)}`;
-          const dot = element('span', 'dot'); dot.dataset.status = text(run.status); dot.setAttribute('aria-hidden', 'true');
+          const dot = element('span', 'dot'); dot.dataset.status = needsAttention(run) ? 'attention' : text(run.status); dot.setAttribute('aria-hidden', 'true');
           const copy = element('span', 'run-copy');
           copy.append(element('span', 'run-title', text(run.title, '未命名任务')));
-          const badge = element('span', 'backend-badge', run.backend === 'zcode' ? 'GLM' : 'DeepSeek'); badge.dataset.backend = run.backend || 'harness';
+          const badge = element('span', 'backend-badge', sources[button.dataset.backend][0]); badge.dataset.backend = button.dataset.backend;
           const meta = element('span', 'run-meta'); meta.append(badge, element('span', '', statusLabel(run)), element('span', '', timeLabel(run.startedAt, true))); copy.append(meta);
           button.append(dot, copy); item.append(button); fragment.append(item);
         }
@@ -704,17 +891,25 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
         setText($('task-elapsed'), duration(elapsed));
         const hasTotal = validMs(timing?.totalTimeoutMs) && timing.totalTimeoutMs > 0;
         const hasIdle = validMs(timing?.idleTimeoutMs) && timing.idleTimeoutMs > 0;
-        $('task-timing').hidden = !hasTotal && !hasIdle;
-        if (!hasTotal && !hasIdle) { setText($('task-budgets'), ''); setText($('task-progress'), ''); return; }
+        const generation = generationLabel(run);
+        setText($('task-generation'), generation); $('task-generation').hidden = !generation;
+        $('task-timing').hidden = !hasTotal && !hasIdle && !generation;
+        if (!hasTotal && !hasIdle) { setText($('task-budgets'), ''); setText($('task-progress'), ''); $('task-timing').title = ''; return; }
+        const reminder = isQwen(run) && timing.totalMode === 'reminder';
         const budgets = [];
-        if (hasTotal) budgets.push(`总预算 ${budgetLabel(timing.totalTimeoutMs)}${timing.totalSource === 'explicit' ? '（指定）' : ''}`);
+        if (hasTotal) budgets.push(reminder ? `${budgetLabel(timing.totalTimeoutMs)}仅提醒` :
+          `总预算 ${budgetLabel(timing.totalTimeoutMs)}${timing.totalSource === 'explicit' ? '（指定）' : ''}`);
         if (hasIdle) budgets.push(`无进展阈值 ${budgetLabel(timing.idleTimeoutMs)}${timing.idleSource === 'explicit' ? '（指定）' : ''}`);
         const size = text({ small: '小任务', medium: '中任务', large: '大任务' }[timing.taskSize]);
         if (size) budgets.push(size + (timing.sizeSource === 'auto' ? ' · 自动评估' : ''));
         setText($('task-budgets'), budgets.join(' / '));
         const progress = [`已运行 ${duration(elapsed)}`];
         if (validMs(timing.idleElapsedMs)) progress.push(`距上次有效进展 ${duration(timing.idleElapsedMs + delta)}`);
-        if (active(run) && hasTotal) progress.push(`总预算剩余约 ${duration(Math.max(0, timing.totalTimeoutMs - elapsed))}`);
+        if (active(run) && hasTotal) {
+          const left = timing.totalTimeoutMs - elapsed;
+          if (reminder) progress.push(left > 0 ? `距提醒约 ${duration(left)}` : '已到提醒时间，继续等待');
+          else progress.push(`总预算剩余约 ${duration(Math.max(0, left))}`);
+        }
         setText($('task-progress'), progress.join(' · '));
         const lastProgress = text({ start: '任务开始', model_start: '模型请求开始', model_output: '模型输出活动', tool_start: '工具开始', tool_completed: '工具完成', final: '最终回复' }[timing.lastProgressKind]);
         $('task-timing').title = (lastProgress ? `上次进展：${lastProgress}。` : '') + '有效进展由运行器记录；面板刷新和监看心跳不会重置无进展计时。倒计时仅供观察，以运行器结果为准。';
@@ -728,9 +923,10 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
         detailSignature = signature;
         setText($('task-title'), text(run.title, '未命名任务'));
         $('task-title').title = text(run.title, '未命名任务');
-        setText($('task-status'), statusLabel(run)); $('task-status').dataset.status = text(run.status);
+        setText($('task-status'), isGemini(run) && run.status === 'completed' ? '调用完成' : statusLabel(run)); $('task-status').dataset.status = text(run.status);
         setText($('task-backend'), backendLabel(run));
         setText($('task-model'), modelLabel(run));
+        renderReview(run);
         setText($('task-mode'), modeNames[run.mode] || text(run.mode, '任务'));
         const reply = text(run.reply), draft = text(run.draft);
         const replyChanged = $('reply-text').textContent !== reply || $('draft-text').textContent !== draft;
@@ -749,7 +945,7 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
         setText($('event-count'), String(events.length)); setText($('artifact-count'), String(artifacts.length));
         renderEvents(events); renderArtifacts(artifacts);
         const checks = [];
-        if (run.modelSelectionVerified) checks.push('模型设置已核验');
+        if (run.modelSelectionVerified === true && modelLabel(run) !== unknownModel) checks.push(isQwen(run) ? '模型名称已核对' : '模型设置已核验');
         if (run.policyActive) checks.push('调用边界已启用');
         setText($('verification'), checks.join(' · ') || '等待调用核验');
         setText($('updated-at'), `更新于 ${timeLabel(run.updatedAt)}`);
@@ -829,7 +1025,7 @@ svg { display: block; flex-shrink: 0; width: 16px; height: 16px; fill: none; str
       $('run-list').addEventListener('click', (event) => { const button = event.target.closest('[data-run-id]'); if (button) selectRun(button.dataset.runId); });
       $('search').addEventListener('input', (event) => { state.query = event.target.value.trim(); applyFilters(); });
       $('backend-filters').addEventListener('click', event => {const button = event.target.closest('[data-filter]'); if (button) chooseBackend(button.dataset.filter);});
-      for (const backend of ['harness', 'zcode']) $('card-' + backend).addEventListener('click', () => chooseBackend(state.backend === backend ? 'all' : backend));
+      for (const group of groups) $('card-' + group).addEventListener('click', () => chooseBackend(state.backend === group ? 'all' : group));
       $('status-filter').addEventListener('change', event => {if (['all', 'active', 'completed', 'attention'].includes(event.target.value)) {state.status = event.target.value; applyFilters();}});
       document.querySelector('.tabs').addEventListener('click', (event) => { const button = event.target.closest('[data-tab]'); if (button) showTab(button.dataset.tab); });
       document.querySelector('.tabs').addEventListener('keydown', (event) => {

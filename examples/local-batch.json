@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "independent": true,
+  "tasks": [
+    {
+      "id": "byte-format",
+      "request": {
+        "backend": "qwen-a",
+        "mode": "propose",
+        "taskType": "implement",
+        "instruction": "仅提供 format.mjs 候选，导出 formatBytes(n)，不执行测试。",
+        "input": "接受非负安全整数，否则抛 TypeError。小于1024输出整数加空格B；大于等于1024输出(n/1024).toFixed(1)加空格KiB。例：0 -> 0 B，1024 -> 1.0 KiB。不依赖重试模块，无外部依赖。",
+        "files": [],
+        "artifactNames": [
+          "format.mjs"
+        ]
+      }
+    },
+    {
+      "id": "byte-cases",
+      "request": {
+        "backend": "qwen-b",
+        "mode": "text",
+        "taskType": "test-design",
+        "instruction": "仅返回 JSON 数组。针对边界和非法输入列出输入与预期值或异常名称。",
+        "input": "formatBytes(n) 接受非负安全整数，否则抛 TypeError。小于 1024 输出整数加空格 B，其他情况输出 (n/1024).toFixed(1) 和空格 KiB。"
+      }
+    }
+  ]
+}
